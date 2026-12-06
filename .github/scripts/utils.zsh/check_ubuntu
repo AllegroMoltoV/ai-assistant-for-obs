@@ -10,7 +10,7 @@ if [[ ! -f /etc/os-release ]] {
 local dist_id dist_version
 read -r dist_id dist_version <<< "$(source /etc/os-release; print "${ID} ${VERSION_ID}")"
 if [[ ${dist_id} != ubuntu || ${dist_version} != 26.04 ]] {
-  log_error 'Ubuntu 26.04 is required for the pinned OBS 33.0.1 package.'
+  log_error 'Ubuntu 26.04 is required for the pinned OBS 33.0.3 package.'
   return 2
 }
 log_debug 'Checking for apt-get...'

@@ -3,15 +3,15 @@ set -euo pipefail
 
 source /etc/os-release
 [[ "$ID" == ubuntu && "$VERSION_ID" == 26.04 && "$(dpkg --print-architecture)" == amd64 ]] || {
-  echo "OBS 33.0.1 requires Ubuntu 26.04 amd64 for this build." >&2
+  echo "OBS 33.0.3 requires Ubuntu 26.04 amd64 for this build." >&2
   exit 1
 }
 
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 obs_version="$(jq -r '.dependencies["obs-studio"].version' "$project_root/buildspec.json")"
-[[ "$obs_version" == 33.0.1 ]] || { echo "Update the pinned Linux release and checksum together." >&2; exit 1; }
-asset="OBS-Studio-33.0.1-Ubuntu-26.04-x86_64.deb"
-checksum=a9f062057576074439e6467f2716e3bbed6a0edab6ebf2c2f9595a3d2f1dc57f
+[[ "$obs_version" == 33.0.3 ]] || { echo "Update the pinned Linux release and checksum together." >&2; exit 1; }
+asset="OBS-Studio-33.0.3-Ubuntu-26.04-x86_64.deb"
+checksum=5056f517efafcf720047fb3848e5c04398ddbd9caea548f5e2024ed32c97689a
 mkdir -p "$project_root/.deps"
 deb="$project_root/.deps/$asset"
 if [[ ! -f "$deb" ]]; then
