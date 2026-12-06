@@ -1,5 +1,7 @@
 # AI Assistant for OBS Studio / OBS Studio 向け AI アシスタント
 
+[![a11v lab](https://a11v.dev/badge.svg)](https://a11v.dev/ai-assistant-for-obs)
+
 [English](#english) | [日本語](#日本語)
 
 ![The AI assistant is asked to add a background, and the source is added after the proposal is approved / AI アシスタントに背景の追加を頼み、提案を承認して追加される様子](.soko-kun/image.gif)
@@ -273,3 +275,11 @@ GPL-2.0 (same as OBS Studio)
 ## Author
 
 AllegroMoltoV
+
+---
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="https://a11v.dev/logo-on-dark.svg"><img src="https://a11v.dev/logo-on-light.svg" alt="a11v lab" width="120"></picture>
+
+by [a11v lab](https://a11v.dev/ai-assistant-for-obs).
+
+a11v lab のロゴは、このリポジトリのライセンスの対象外です。 / The a11v lab logo is not covered by this repository's license.
