@@ -47,4 +47,4 @@ set(CPACK_ARCHIVE_THREADS 0)
 
 include(CPack)
 
-find_package(libobs 33.0.1 EXACT REQUIRED CONFIG)
+find_package(libobs 33.0.3 EXACT REQUIRED CONFIG)
