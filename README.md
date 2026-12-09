@@ -8,7 +8,7 @@
 
 ## English
 
-Also listed on [Plugin Soko-kun](https://soko-kun.allegromoltov.jp/plugins/allegromoltov/ai-assistant-for-obs?lang=en).
+Also listed on [Plugin Soko-kun](https://soko-kun.a11v.dev/plugins/allegromoltov/ai-assistant-for-obs?lang=en).
 
 An OBS Studio dock plugin where you can talk to an AI assistant about streaming problems. The assistant reads the OBS state and log, searches the web, and explains the cause. Problems that can be fixed inside OBS are fixed on the spot after you approve the change.
 
@@ -91,7 +91,7 @@ Building from source is described in the Japanese section below.
 
 ## 日本語
 
-[配信プラグイン倉庫くん](https://soko-kun.allegromoltov.jp/plugins/allegromoltov/ai-assistant-for-obs) にも掲載しています。
+[配信プラグイン倉庫くん](https://soko-kun.a11v.dev/plugins/allegromoltov/ai-assistant-for-obs) にも掲載しています。
 
 配信のトラブルを、OBS Studio のドックのチャットで相談できるプラグインです。AI アシスタントが OBS の状態とログを読み、Web を調べて原因を説明します。OBS の中で直せるものは、利用者の承認を得てその場で直します。
 
