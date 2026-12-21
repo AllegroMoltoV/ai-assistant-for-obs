@@ -8,7 +8,7 @@
 
 ## English
 
-> [Download v1.1.0 for Windows x64](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/tag/v1.1.0). This release adds AI Actions, batch proposals for sources and filters, and profile switching.
+> [Download the latest release for Windows x64](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/latest). Choose the file ending in `-windows-x64.zip`.
 
 Also listed on [Plugin Soko-kun](https://soko-kun.a11v.dev/plugins/allegromoltov/ai-assistant-for-obs?lang=en).
 
@@ -87,7 +87,7 @@ OpenAI API usage is billed to your OpenAI account. The author of the plugin rece
 
 ### Installation
 
-1. Download `ai-assistant-for-obs-1.1.0-windows-x64.zip` from the [v1.1.0 release](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/tag/v1.1.0).
+1. Open the [latest release](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/latest). Under Assets, download the file ending in `-windows-x64.zip`.
 2. Quit OBS Studio and extract the ZIP.
 3. Type `%PROGRAMDATA%` in the File Explorer address bar, then open `obs-studio` and `plugins`. Create the folders if they do not exist.
 4. Copy the `ai-assistant-for-obs` folder from the ZIP into that `plugins` folder. If Windows asks for administrator permission, allow it.
@@ -105,7 +105,7 @@ See the [documentation index](docs/INDEX.md) for the first exercise, permission 
 
 ## 日本語
 
-> [Windows x64版のv1.1.0をダウンロード](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/tag/v1.1.0)。AIアクション、ソースやフィルタの一括提案、プロファイルの切り替えに対応しました。
+> [最新版をダウンロード（Windows x64）](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/latest)。ファイル名が`-windows-x64.zip`で終わるものを選んでください。
 
 [配信プラグイン倉庫くん](https://soko-kun.a11v.dev/plugins/allegromoltov/ai-assistant-for-obs) にも掲載しています。
 
@@ -205,7 +205,7 @@ OpenAI API の利用料金は、利用者の OpenAI アカウントに請求さ�
 
 ### インストール
 
-1. [v1.1.0の公開ページ](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/tag/v1.1.0)から`ai-assistant-for-obs-1.1.0-windows-x64.zip`をダウンロードしてください。
+1. [最新版の公開ページ](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/latest)を開き、「Assets」からファイル名が`-windows-x64.zip`で終わるものをダウンロードしてください。
 2. OBS Studio を終了し、ZIP を展開してください。
 3. エクスプローラーのアドレス欄に `%PROGRAMDATA%` と入力して開き、`obs-studio`、`plugins` の順にフォルダーを開いてください。フォルダーが無い場合は、同じ名前で作ってください。
 4. ZIP の中の `ai-assistant-for-obs` フォルダーを、その `plugins` フォルダーへコピーしてください。Windows から管理者の許可を求められた場合は、許可して続けてください。
@@ -274,6 +274,13 @@ ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
 Anthropic Claude Code is used for almost the entire development process, including requirements research, source code, build configuration, tests, and documentation. The logo was chosen by the author from three SVG proposals created by Claude Code. The [SVG source](docs/images/logo.svg) is included in the repository.
 
 ## 更新情報
+
+### v1.1.1
+
+- [プロファイルの切り替え](docs/how-to/switch-setups.md)でOBSの再起動を見送ったとき、音声設定の反映に再起動が必要なことをドックに表示します。
+- [改造手順](docs/how-to/extend.md)に、シーン数だけを返す操作の結果と、会話履歴を含む送信内容を区別して確認するテスト例を追加しました。
+
+When you postpone a restart after switching profiles, the dock now tells you if the new audio settings still require a restart. The [extension guide](docs/how-to/extend.md) includes a test that distinguishes a scene count from the full request sent to the model.
 
 ### [v1.1.0](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/tag/v1.1.0)
 
