@@ -1282,6 +1282,8 @@ void test_setup_boundary()
 	struct Host : FakeHost {
 		int revision = 0;
 		bool cleared = false;
+		ProfileAudio audio = ProfileAudio::Unverified;
+		ProfileAudio profile_audio() const override { return audio; }
 		std::string setup_identity() const override { return std::to_string(revision); }
 		void clear_selections() override { cleared = true; }
 		Parsed<Proposal> prepare_setup(const std::string &, const std::string &, const std::string &) override
@@ -1292,6 +1294,8 @@ void test_setup_boundary()
 		{
 			CHECK(cleared);
 			++applies;
+			if (!apply_ok)
+				return false;
 			++revision;
 			return true;
 		}
@@ -1300,6 +1304,33 @@ void test_setup_boundary()
 		return FakeTransport::call_body(
 			id, kToolSetup, R"({"action":"duplicate_profile","name":"Recording","reason":"Prepare"})");
 	};
+	auto check_setup = [&](const char *action, ProfileAudio audio, bool apply_ok, const char *status,
+			       const char *expected_audio) {
+		Host host;
+		host.audio = audio;
+		host.apply_ok = apply_ok;
+		FakeTransport transport;
+		Session session(transport, host);
+		const json args = {{"action", action}, {"name", "Recording"}, {"reason", "Prepare"}};
+		transport.replies.push_back({200, FakeTransport::call_body("setup", kToolSetup, args.dump()), ""});
+		session.send_user_message("Change");
+		transport.replies.push_back({200, FakeTransport::call_body("list", kToolListSetups, "{}"), ""});
+		transport.replies.push_back({200, call("fresh"), ""});
+		session.approve(1);
+		const auto result = json::parse(session.proposals().tool_output(1));
+		CHECK(host.applies == 1);
+		CHECK(result.at("status") == status);
+		if (expected_audio)
+			CHECK(result.at("audio_settings") == expected_audio);
+		else
+			CHECK(!result.contains("audio_settings"));
+	};
+	for (const auto *action : {"switch_profile", "duplicate_profile"}) {
+		check_setup(action, ProfileAudio::RestartRequired, true, "profile_selected", "restart_required");
+		check_setup(action, ProfileAudio::Current, true, "profile_selected", "current");
+		check_setup(action, ProfileAudio::RestartRequired, false, "failed", nullptr);
+	}
+	check_setup("switch_collection", ProfileAudio::RestartRequired, true, "applied", nullptr);
 	for (int mode : {0, 1, 2}) {
 		Host h;
 		FakeTransport t;
@@ -1323,10 +1354,12 @@ void test_setup_boundary()
 			t.replies.push_back({200, call("fresh"), ""});
 			s.approve(1);
 			CHECK(h.applies == 1 && s.proposals().all().size() == 2);
+			CHECK(json::parse(s.proposals().tool_output(1)).at("audio_settings") == "unverified");
 			CHECK(s.proposals().find(2) && s.proposals().find(2)->call_id == "fresh");
 		} else {
 			s.reject(1);
 			CHECK(h.applies == 0);
+			CHECK(json::parse(s.proposals().tool_output(1)).at("status") == "rejected_by_user");
 		}
 	}
 	Host h;
