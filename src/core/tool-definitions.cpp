@@ -48,7 +48,7 @@ json change_settings_schema()
 		  {"enum", targets},
 		  {"description",
 		   "What to change. source_setting/filter_setting: a key in the source or filter settings. "
-		   "source_placement: one ungrouped scene item, {x,y,width,height,order} in canvas pixels, order 0 at bottom. filter_order: OBS filter index. Submit each layout change alone. source_visibility: show or hide a scene item. filter_enabled: enable or disable a filter. "
+		   "source_placement: one ungrouped scene item, {x,y,width,height,order} in integer canvas pixels, order 0 at bottom. filter_order: OBS filter index. Submit each layout change alone. source_visibility: show or hide a scene item. filter_enabled: enable or disable a filter. "
 		   "audio_mute, audio_volume_db, audio_monitoring, audio_sync_offset_ms, audio_tracks: audio "
 		   "properties of a source. output_setting: an output setting such as SimpleOutput/VBitrate or "
 		   "streamEncoder.json/bitrate. video_setting: a key in the Video section such as Video/FPSCommon."}}},
@@ -182,8 +182,10 @@ const std::vector<FunctionToolInfo> &function_tools()
 		 object_schema(json::object())},
 		{kToolListScenesAndSources, ToolKind::Read,
 		 "List scene_controls (Studio Mode, Preview, Program, transitions, duration and availability), scenes and their items with visibility, and audio sources with volume, mute, monitoring, sync "
-		 "offset and tracks.",
-		 object_schema(json::object())},
+		 "offset and tracks. Continue with next_offset until null. A scene can span pages.",
+		 object_schema({{"offset",
+				 {{"type", json::array({"integer", "null"})},
+				  {"description", "Zero or null for the first page."}}}})},
 		{kToolGetSourceDetails, ToolKind::Read,
 		 "List filters and inspect granted source or filter settings only. If inspection_required, use request_inspection for that exact object.",
 		 object_schema({{"source", {{"type", "string"}, {"description", "Source name."}}}})},

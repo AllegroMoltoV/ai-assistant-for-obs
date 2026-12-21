@@ -46,6 +46,8 @@ json filters_of(obs_source_t *parent)
 {
 	json result = json::array();
 	obs_source_enum_filters(parent, collect_filter_order, &result);
+	// OBS enumerates in the reverse of obs_source_filter_get_index order.
+	std::reverse(result.begin(), result.end());
 	return result;
 }
 
@@ -157,6 +159,15 @@ void rollback(std::vector<Added> &made, const std::vector<json> &written, std::s
 							   it->remove.is_filter ? int64_t(-1) : it->identity.item_id});
 			if (remove.ok && remove.value.apply_data.at("identity") == identity &&
 			    apply_proposal(remove.value, detail)) {
+				if (it->remove.is_filter) {
+					const int removed = it->state.back().get<int>();
+					for (auto prior = it + 1; prior != made.rend(); ++prior) {
+						if (prior->remove.is_filter &&
+						    prior->identity.parent == it->identity.parent &&
+						    !prior->state.is_null() && prior->state.back() > removed)
+							prior->state.back() = prior->state.back().get<int>() - 1;
+					}
+				}
 				if (!it->parent_ref.empty()) {
 					for (auto &parent : made)
 						if (parent.ref == it->parent_ref && !parent.state.is_null()) {

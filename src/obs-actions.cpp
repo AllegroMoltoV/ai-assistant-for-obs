@@ -306,6 +306,9 @@ void ObsToolHost::suspend(RunningAction &r, const std::string &reason)
 	r.row.disabled = true;
 	r.row.approval = Approval::Ask;
 	if (!save_action(r)) {
+		// A locked record can still contain the old permission after restart.
+		QFile marker(QString::fromStdString(r.file) + ".revoked");
+		r.retry_disable = !marker.open(QIODevice::WriteOnly | QIODevice::NewOnly) && !marker.exists();
 		r.row.damaged = !matches(r);
 		r.row.status = trAction(r.row.damaged ? "Action.Corrupt" : "Action.Storage").toStdString();
 	}
@@ -368,9 +371,10 @@ void ObsToolHost::edit_action(unsigned long long id, ActionEdit edit)
 	auto &r = *i;
 	++action_revision_;
 	if (edit == ActionEdit::Delete) {
-		if (QFile::remove(QString::fromStdString(r.file)))
+		if (QFile::remove(QString::fromStdString(r.file))) {
+			QFile::remove(QString::fromStdString(r.file) + ".revoked");
 			actions_.erase(i);
-		else
+		} else
 			retire(r, trAction("Action.Storage").toStdString());
 		return;
 	}
@@ -401,15 +405,28 @@ void ObsToolHost::edit_action(unsigned long long id, ActionEdit edit)
 			suspend(r, trAction(key).toStdString());
 			return;
 		}
-		r.row.approval = Approval::Ask;
-		r.row.active = true;
-		r.row.disabled = false;
-		r.row.status.clear();
-		r.trigger.reset();
-		r.pending = stream_ == Stream::Offline;
-		if (!r.pending)
-			r.trigger.observe(program(scenes::State{}) == r.spec.scene, std::chrono::steady_clock::now(),
-					  r.spec.seconds);
+		// Persist the disabled state before removing the fallback marker. If removal
+		// fails, do not grant a permission that would disappear on restart.
+		const auto marker = QString::fromStdString(r.file) + ".revoked";
+		if (QFile::exists(marker) && (!r.row.disabled || !save_action(r) || QFile::exists(marker))) {
+			r.row.status = trAction("Action.Storage").toStdString();
+			return;
+		}
+		auto approved = r;
+		approved.row.approval = Approval::Ask;
+		approved.row.active = true;
+		approved.row.disabled = false;
+		approved.row.status.clear();
+		approved.trigger.reset();
+		approved.pending = stream_ == Stream::Offline;
+		if (!approved.pending)
+			approved.trigger.observe(program(scenes::State{}) == approved.spec.scene,
+						 std::chrono::steady_clock::now(), approved.spec.seconds);
+		if (save_action(approved))
+			r = std::move(approved);
+		else
+			retire(r, trAction("Action.Storage").toStdString());
+		return;
 	}
 	if (!save_action(r))
 		retire(r, trAction("Action.Storage").toStdString());
@@ -439,6 +456,10 @@ void ObsToolHost::action_event(obs_frontend_event event)
 		}
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		for (auto &r : actions_)
+			if (r.retry_disable && r.row.disabled)
+				suspend(r, trAction("Action.Disabled").toStdString());
+		[[fallthrough]];
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPING:
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
 		if (stream_ == Stream::Live || stream_ == Stream::Started || event == OBS_FRONTEND_EVENT_EXIT)
@@ -489,7 +510,7 @@ void ObsToolHost::tick_actions()
 				if (r.pending) {
 					r.pending = false;
 					if (!save_action(r)) {
-						retire(r, trAction("Action.Storage").toStdString());
+						suspend(r, trAction("Action.Storage").toStdString());
 						continue;
 					}
 				}
@@ -508,10 +529,16 @@ void ObsToolHost::tick_actions()
 	}
 	scenes::List list(false);
 	auto now = std::chrono::steady_clock::now();
-	for (bool switching : {false, true})
+	// Observe departures before an immediate switch can change Program again.
+	enum class Phase { Other, Departures, Entries };
+	for (auto phase : {Phase::Other, Phase::Departures, Phase::Entries})
 		for (auto &r : actions_) {
 			auto &a = r.spec;
-			if (!r.row.active || switching != (a.operation == "switch"))
+			const bool switching = a.operation == "switch";
+			const auto step = !switching           ? Phase::Other
+					  : current == a.scene ? Phase::Entries
+							       : Phase::Departures;
+			if (!r.row.active || phase != step)
 				continue;
 			std::string error;
 			if (!same_target(r.binding, binding(a, state, list, error), error)) {

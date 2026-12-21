@@ -27,6 +27,7 @@ class ObsToolHost : public ToolHost {
 
 		bool switching = false;
 		bool pending = false;
+		bool retry_disable = false;
 		std::string file, cipher;
 		nlohmann::json args;
 	};

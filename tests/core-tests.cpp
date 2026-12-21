@@ -265,6 +265,22 @@ std::string one_change(const char *target, const char *source, const char *value
 
 void test_parse_change_settings()
 {
+	json layout = {{"x", 10}, {"y", 20}, {"width", 100}, {"height", 60}, {"order", 0}};
+	auto placement = [&] {
+		return one_change("source_placement", "Box", layout.dump().c_str(), nullptr, nullptr, "Stage");
+	};
+	CHECK(parse_change_settings(placement()).ok);
+	for (auto key : {"x", "y"}) {
+		layout[key] = 10.1;
+		CHECK(!parse_change_settings(placement()).ok);
+		auto batch = json::parse(placement());
+		batch["scene"] = "Stage";
+		batch["additions"] = json::array();
+		CHECK(!parse_batch(batch.dump()).ok);
+		layout[key] = 10;
+		batch["changes"] = json::parse(placement()).at("changes");
+		CHECK(parse_batch(batch.dump()).ok);
+	}
 	auto volume = parse_change_settings(one_change("audio_volume_db", "Mic", "-6.5"));
 	CHECK(volume.ok);
 	CHECK(volume.value.changes.size() == 1);
@@ -501,6 +517,42 @@ void test_tool_output_limits()
 		offset = next;
 	}
 	CHECK(offset > 0 && received == rows);
+	json state = {{"current_scene", "本編"},
+		      {"scene_controls", {{"program", "本編"}, {"transitions", json::array({"Cut"})}}},
+		      {"scenes", json::array({json{{"name", "空"}, {"items", json::array()}},
+					      json{{"name", "本編"}, {"items", rows}}})},
+		      {"audio_sources", json::array({json{{"name", "Mic"}, {"file", "private.wav"}}})}};
+	auto full = scene_page(state, 0, 100000);
+	CHECK(full.find("private.wav") == std::string::npos);
+	CHECK(scene_page(state, 0, full.size()) == full);
+	CHECK(!json::parse(scene_page(state, 0, full.size() - 1)).at("next_offset").is_null());
+	offset = 0;
+	received.clear();
+	size_t empty = 0, audio = 0, transitions = 0;
+	for (;;) {
+		auto raw = scene_page(state, offset);
+		CHECK(raw.size() <= kToolOutputMaxBytes);
+		auto page = json::parse(raw);
+		CHECK(page.at("current_scene") == "本編");
+		CHECK(page.at("scene_controls").at("program") == "本編");
+		transitions += page.at("scene_controls").at("transitions").size();
+		audio += page.at("audio_sources").size();
+		for (const auto &scene : page.at("scenes")) {
+			if (scene.at("name") == "空")
+				++empty;
+			for (const auto &row : scene.at("items"))
+				received.push_back(row);
+		}
+		if (page.at("next_offset").is_null())
+			break;
+		size_t next = page.at("next_offset");
+		CHECK(next > offset);
+		if (next <= offset)
+			break;
+		offset = next;
+	}
+	CHECK(offset > 0 && received == rows && empty == 1 && audio == 1 && transitions == 1);
+	CHECK(json::parse(scene_page(state, 904)).contains("error"));
 	CHECK(json::parse(type_page(rows, 901)).contains("error"));
 	CHECK(json::parse(type_page(json::array({std::string(300, 'x'), 1}), 0, 100)).at("next_offset") == 1);
 	CHECK(limit_head("short", 10) == "short");

@@ -21,7 +21,7 @@ std::string read_obs_status();
 nlohmann::json scene_controls();
 nlohmann::json obs_setups();
 std::string read_obs_setups();
-std::string read_scenes_and_sources();
+std::string read_scenes_and_sources(size_t offset = 0);
 std::string read_source_types(size_t offset);
 using InspectAllowed = std::function<bool(const std::string &)>;
 std::string read_source_details(const std::string &source_name, const InspectAllowed &allowed = {});

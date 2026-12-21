@@ -111,8 +111,12 @@ bool ObsToolHost::setup_event(obs_frontend_event event)
 		return false;
 	}
 	if (event != OBS_FRONTEND_EVENT_PROFILE_LIST_CHANGED &&
-	    event != OBS_FRONTEND_EVENT_SCENE_COLLECTION_LIST_CHANGED)
+	    event != OBS_FRONTEND_EVENT_SCENE_COLLECTION_LIST_CHANGED) {
+		for (auto &action : actions_)
+			if (action.pending)
+				suspend(action, obs_module_text("Action.Setup"));
 		stop_actions("Action.Setup");
+	}
 	++setup_revision_;
 	return true;
 }

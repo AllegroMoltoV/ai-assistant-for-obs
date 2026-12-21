@@ -30,8 +30,8 @@ std::string check_value(const ChangeTargetInfo &info, const json &value)
 		if (!value.is_object() || value.size() != 5)
 			return "Expected a placement.";
 		for (const char *key : {"x", "y", "width", "height", "order"})
-			if (!value.contains(key) || !value.at(key).is_number())
-				return "Expected numeric placement values.";
+			if (!value.contains(key) || !value.at(key).is_number_integer())
+				return "Expected integer placement values.";
 		return {};
 	case ChangeTarget::SourceVisibility:
 	case ChangeTarget::FilterEnabled:

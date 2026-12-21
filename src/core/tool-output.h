@@ -10,6 +10,8 @@ namespace aia {
 // 親課題の design の仮決めで、子課題 .3 の試験で見直す
 inline constexpr size_t kToolOutputMaxBytes = 24000;
 
+std::string scene_page(const nlohmann::json &input, size_t offset, size_t max_bytes = kToolOutputMaxBytes);
+
 // 登録型を項目単位に分割し、次のページの開始位置を返す。
 std::string type_page(const nlohmann::json &types, size_t offset, size_t max_bytes = kToolOutputMaxBytes);
 

@@ -60,6 +60,8 @@ bool ObsToolHost::save_action(RunningAction &r)
 	    !file.commit())
 		return false;
 	r.cipher.assign(data.begin(), data.end());
+	r.retry_disable = false;
+	QFile::remove(path + ".revoked");
 	return true;
 }
 
@@ -95,6 +97,11 @@ void ObsToolHost::restore_actions()
 					r.row.disabled = j["disabled"].get<bool>();
 					r.row.approval = j["always"].get<bool>() ? Approval::Always : Approval::Ask;
 					r.pending = j["pending"].get<bool>();
+					if (QFile::exists(entry.absoluteFilePath() + ".revoked")) {
+						r.pending = false;
+						r.row.approval = Approval::Ask;
+						r.row.disabled = true;
+					}
 				}
 			}
 		}

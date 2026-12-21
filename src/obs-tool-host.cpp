@@ -174,15 +174,16 @@ std::string ObsToolHost::run_read_tool(const std::string &name, const std::strin
 			return R"({"error":"Ask the user to select this item in the dock."})";
 		return read_selected_type(*item);
 	}
-	if (name == kToolListSourceTypes) {
+	if (name == kToolListSourceTypes || name == kToolListScenesAndSources) {
+		if (name == kToolListScenesAndSources && args.empty())
+			return read_scenes_and_sources();
 		if (args.size() != 1 || !args.contains("offset"))
 			return invalid;
 		const auto &offset = args.at("offset");
-		if (offset.is_null())
-			return read_source_types(0);
-		if (!offset.is_number_unsigned())
+		if (!offset.is_null() && !offset.is_number_unsigned())
 			return invalid;
-		return read_source_types(offset.get<size_t>());
+		const auto start = offset.is_null() ? size_t{0} : offset.get<size_t>();
+		return name == kToolListSourceTypes ? read_source_types(start) : read_scenes_and_sources(start);
 	}
 	if (name != kToolGetSourceDetails && !args.empty())
 		return invalid;
@@ -190,8 +191,6 @@ std::string ObsToolHost::run_read_tool(const std::string &name, const std::strin
 		return read_obs_setups();
 	if (name == kToolGetObsStatus)
 		return read_obs_status();
-	if (name == kToolListScenesAndSources)
-		return read_scenes_and_sources();
 	if (name == kToolReadLog)
 		return read_obs_log();
 	if (name == kToolGetSourceDetails) {

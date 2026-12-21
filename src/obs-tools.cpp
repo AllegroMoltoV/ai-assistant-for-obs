@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -786,6 +787,7 @@ static bool prepare_layout(const Change &change, json &entry, json &before, Prop
 		before = obs_source_filter_get_index(located.source, located.filter);
 		json order = json::array();
 		obs_source_enum_filters(located.source, collect_filter_id, &order);
+		std::reverse(order.begin(), order.end());
 		entry["order"] = order;
 		item.label = localized("Proposal.FilterOrder", {change.source, change.filter});
 	} else {
@@ -1194,6 +1196,47 @@ bool observed_change(const json &entry, bool rollback, std::string &error)
 	return true;
 }
 
+// Later moves can shift earlier items. Replay each parent's moves to verify the
+// final order and remember the intermediate index needed for each inverse move.
+static json &layout_index(json &value)
+{
+	return value.is_object() ? value.at("order") : value;
+}
+
+static json undo_sequence(json entries)
+{
+	std::map<std::pair<std::string, std::string>, json> orders;
+	auto order_for = [&](const json &entry) -> json & {
+		return orders[{entry.at("target").get<std::string>(), entry.at("identity")[0].get<std::string>()}];
+	};
+	for (auto &entry : entries) {
+		if (!entry.contains("order"))
+			continue;
+		auto &order = order_for(entry);
+		if (order.is_null())
+			order = entry.at("order");
+		auto id = entry.at("order").at(layout_index(entry.at("before")).get<size_t>());
+		auto it = std::find(order.begin(), order.end(), id);
+		const auto to = entry.contains("restore") ? entry.at("restore").at("inverse_index").get<size_t>()
+							  : layout_index(entry.at("after")).get<size_t>();
+		entry["inverse_index"] = std::distance(order.begin(), it);
+		entry["forward_index"] = to;
+		order.erase(it);
+		order.insert(order.begin() + to, id);
+	}
+	for (auto &entry : entries) {
+		if (!entry.contains("order"))
+			continue;
+		auto &order = order_for(entry);
+		auto id = entry.at("order").at(layout_index(entry.at("before")).get<size_t>());
+		layout_index(entry.at("after")) =
+			std::distance(order.begin(), std::find(order.begin(), order.end(), id));
+		entry["order"] = order;
+	}
+	std::reverse(entries.begin(), entries.end());
+	return entries;
+}
+
 bool write_changes(const json &changes, std::string &error)
 {
 	if (!changes.is_array()) {
@@ -1212,17 +1255,28 @@ bool write_changes(const json &changes, std::string &error)
 
 	std::vector<const json *> written;
 	bool video = false;
+	std::vector<json> steps;
+	steps.reserve(order.size());
 	for (const json *entry : order) {
-		if (!write_change(*entry, true, error)) {
+		const json *step = entry;
+		if (entry->contains("restore") && entry->contains("order")) {
+			auto &move = steps.emplace_back(*entry);
+			auto &original = move.at("restore");
+			layout_index(move.at("before")) = original.at("forward_index");
+			layout_index(move.at("after")) = original.at("inverse_index");
+			layout_index(original.at("before")) = original.at("inverse_index");
+			step = &move;
+		}
+		if (!write_change(*step, true, error)) {
 			if (is_output_entry(*entry))
 				written.push_back(entry);
 			restore_entries(written, error);
 			return false;
 		}
-		written.push_back(entry);
+		written.push_back(step);
 		video = video || entry->value("video", false);
 	}
-	for (const auto *entry : written) {
+	for (const auto *entry : order) {
 		if (!observed_change(*entry, false, error)) {
 			error = "OBS did not confirm the requested value.";
 			restore_entries(written, error);
@@ -1870,7 +1924,7 @@ std::string read_obs_setups()
 	return finish_json(obs_setups());
 }
 
-std::string read_scenes_and_sources()
+std::string read_scenes_and_sources(size_t offset)
 {
 	json out;
 	OBSSourceAutoRelease current = obs_frontend_get_current_scene();
@@ -1909,7 +1963,7 @@ std::string read_scenes_and_sources()
 		});
 	}
 	out["audio_sources"] = std::move(audio);
-	return finish_json(out);
+	return scene_page(out, offset);
 }
 
 std::string read_source_details(const std::string &source_name, const InspectAllowed &allowed)
@@ -1995,12 +2049,13 @@ Parsed<Proposal> prepare_change_proposal(const ChangeRequest &request)
 	const OutputActivity activity = current_output_activity();
 	json entries = json::array();
 	const bool restoring = request.restore_proposal_id != 0;
-	const size_t count = restoring ? request.restore_entries.size() : request.changes.size();
+	const auto originals = restoring ? undo_sequence(request.restore_entries) : json::array();
+	const size_t count = restoring ? originals.size() : request.changes.size();
 	for (size_t i = 0; i < count; ++i) {
-		const json *original = restoring ? &request.restore_entries.at(i) : nullptr;
+		const json *original = restoring ? &originals.at(i) : nullptr;
 		Change change = original ? change_from_entry(*original) : request.changes[i];
 		if ((change.target == ChangeTarget::SourcePlacement || change.target == ChangeTarget::FilterOrder) &&
-		    count != 1) {
+		    !restoring && count != 1) {
 			result.error = "Submit each layout change separately.";
 			return result;
 		}
@@ -2014,7 +2069,8 @@ Parsed<Proposal> prepare_change_proposal(const ChangeRequest &request)
 			return result;
 		}
 		if (original) {
-			if (!matches_applied_value(entry, *original)) {
+			if (!matches_applied_value(entry, *original) ||
+			    (entry.contains("order") && entry.at("order") != original->at("order"))) {
 				result.error = "The target or its value has changed; do not restore it.";
 				return result;
 			}
