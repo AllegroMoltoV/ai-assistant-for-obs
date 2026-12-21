@@ -267,6 +267,8 @@ void Session::run_function_call(const FunctionCall &call)
 			return;
 		}
 		prepared = host_.prepare_setup(args["action"], args["name"], args["reason"]);
+		if (prepared.ok && args["action"] != "switch_collection")
+			prepared.value.profile_audio = ProfileAudio::Unverified;
 	} else if (call.name == kToolChangeSettings) {
 		auto request = parse_change_settings(call.arguments);
 		if (!request.ok) {
@@ -407,9 +409,12 @@ void Session::approve(int proposal_id, Approval approval)
 		std::string error;
 		const bool applied = host_.apply(*proposal, error);
 		setup_identity_ = host_.setup_identity();
-		if (applied)
-			proposals_.mark_applied(proposal_id);
-		else
+		if (applied) {
+			const auto audio = proposal->profile_audio == ProfileAudio::NotApplicable
+						   ? ProfileAudio::NotApplicable
+						   : host_.profile_audio();
+			proposals_.mark_applied(proposal_id, {}, audio);
+		} else
 			proposals_.mark_failed(proposal_id, error);
 		state_ = SessionState::Idle;
 		resolve_proposal(proposal_id);

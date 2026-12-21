@@ -40,6 +40,8 @@ bool changes_audio_immediately(AddKind kind);
 
 enum class ProposalState { Pending, Applied, Rejected, Failed, Expired };
 
+enum class ProfileAudio { NotApplicable, Current, RestartRequired, Unverified };
+
 enum class ProposalItemKind { Change, Add, Remove };
 
 // 利用者に見せる 1 件の変更
@@ -68,6 +70,7 @@ struct Proposal {
 	bool live_audio = false;
 	ProposalState state = ProposalState::Pending;
 	std::string error;
+	ProfileAudio profile_audio = ProfileAudio::NotApplicable;
 };
 
 // 承認の画面に一文を出す反映の時期。Immediate を除き、items に現れた順に重複なく返す
@@ -84,7 +87,8 @@ public:
 	const std::vector<Proposal> &all() const { return proposals_; }
 
 	// Pending の提案だけを、適用・拒否・失敗に進められる
-	bool mark_applied(int id, const std::vector<bool> &choices = {});
+	bool mark_applied(int id, const std::vector<bool> &choices = {},
+			  ProfileAudio audio = ProfileAudio::NotApplicable);
 	bool mark_rejected(int id);
 	void expire(int id);
 	bool mark_failed(int id, const std::string &error);

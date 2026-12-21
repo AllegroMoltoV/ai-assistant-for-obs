@@ -59,6 +59,7 @@ public:
 	std::vector<ActionRow> action_rows() const override;
 	void stop_action(unsigned long long) override;
 	std::string setup_identity() const override;
+	ProfileAudio profile_audio() const override;
 	Parsed<Proposal> prepare_setup(const std::string &action, const std::string &name,
 				       const std::string &reason) override;
 	Parsed<Proposal> prepare_scene(const SceneRequest &) override;

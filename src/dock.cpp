@@ -783,6 +783,21 @@ QWidget *Dock::build_proposal(int proposal_id)
 		state.clear();
 	if (action && proposal->state == ProposalState::Applied)
 		state = text("Action.Armed");
+	if (proposal->state == ProposalState::Applied) {
+		switch (proposal->profile_audio) {
+		case ProfileAudio::RestartRequired:
+			state = text("Setup.AudioRestart");
+			break;
+		case ProfileAudio::Unverified:
+			state = text("Setup.AudioUnverified");
+			break;
+		case ProfileAudio::Current:
+			state = text("Setup.Selected");
+			break;
+		case ProfileAudio::NotApplicable:
+			break;
+		}
+	}
 	if (inspection && proposal->state == ProposalState::Applied)
 		state = text("Inspect.Done");
 	if (proposal->state == ProposalState::Failed && !proposal->error.empty())

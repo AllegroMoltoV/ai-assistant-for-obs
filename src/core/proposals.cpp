@@ -82,7 +82,7 @@ Proposal *ProposalBook::find_mutable(int id)
 	return const_cast<Proposal *>(static_cast<const ProposalBook *>(this)->find(id));
 }
 
-bool ProposalBook::mark_applied(int id, const std::vector<bool> &choices)
+bool ProposalBook::mark_applied(int id, const std::vector<bool> &choices, ProfileAudio audio)
 {
 	Proposal *p = find_mutable(id);
 	if (!p || p->state != ProposalState::Pending)
@@ -94,6 +94,7 @@ bool ProposalBook::mark_applied(int id, const std::vector<bool> &choices)
 			p->items[i].record["included"] = bool(choices[i]);
 	}
 	p->state = ProposalState::Applied;
+	p->profile_audio = audio;
 	return true;
 }
 
@@ -131,6 +132,12 @@ std::string ProposalBook::tool_output(int id) const
 	nlohmann::json out = {{"proposal_id", p->id}, {"status", proposal_state_name(p->state)}};
 	if (p->tool == kToolAction && p->state == ProposalState::Applied)
 		out["status"] = "armed";
+	if (p->state == ProposalState::Applied && p->profile_audio != ProfileAudio::NotApplicable) {
+		out["status"] = "profile_selected";
+		out["audio_settings"] = p->profile_audio == ProfileAudio::Current           ? "current"
+					: p->profile_audio == ProfileAudio::RestartRequired ? "restart_required"
+											    : "unverified";
+	}
 	if (!p->error.empty())
 		out["error"] = "OBS could not apply this proposal";
 	nlohmann::json items = nlohmann::json::array();

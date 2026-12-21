@@ -50,6 +50,7 @@ public:
 	virtual std::string run_read_tool(const std::string &name, const std::string &arguments) = 0;
 	virtual Parsed<Proposal> prepare_change(const ChangeRequest &request) = 0;
 	virtual std::string setup_identity() const { return {}; }
+	virtual ProfileAudio profile_audio() const { return ProfileAudio::Unverified; }
 	virtual Parsed<Proposal> prepare_setup(const std::string &, const std::string &, const std::string &)
 	{
 		return {false, {}, "Setup unavailable"};

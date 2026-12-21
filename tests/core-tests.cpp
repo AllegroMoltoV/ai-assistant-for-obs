@@ -1282,6 +1282,8 @@ void test_setup_boundary()
 	struct Host : FakeHost {
 		int revision = 0;
 		bool cleared = false;
+		ProfileAudio audio = ProfileAudio::Unverified;
+		ProfileAudio profile_audio() const override { return audio; }
 		std::string setup_identity() const override { return std::to_string(revision); }
 		void clear_selections() override { cleared = true; }
 		Parsed<Proposal> prepare_setup(const std::string &, const std::string &, const std::string &) override
@@ -1300,6 +1302,26 @@ void test_setup_boundary()
 		return FakeTransport::call_body(
 			id, kToolSetup, R"({"action":"duplicate_profile","name":"Recording","reason":"Prepare"})");
 	};
+	for (const auto *action : {"switch_profile", "duplicate_profile", "switch_collection"}) {
+		Host host;
+		host.audio = ProfileAudio::RestartRequired;
+		FakeTransport transport;
+		Session session(transport, host);
+		const json args = {{"action", action}, {"name", "Recording"}, {"reason", "Prepare"}};
+		transport.replies.push_back({200, FakeTransport::call_body("setup", kToolSetup, args.dump()), ""});
+		session.send_user_message("Change");
+		transport.replies.push_back({200, FakeTransport::call_body("list", kToolListSetups, "{}"), ""});
+		transport.replies.push_back({200, call("fresh"), ""});
+		session.approve(1);
+		const auto result = json::parse(session.proposals().tool_output(1));
+		if (args["action"] == "switch_collection") {
+			CHECK(result.at("status") == "applied");
+			CHECK(!result.contains("audio_settings"));
+		} else {
+			CHECK(result.at("status") == "profile_selected");
+			CHECK(result.at("audio_settings") == "restart_required");
+		}
+	}
 	for (int mode : {0, 1, 2}) {
 		Host h;
 		FakeTransport t;
@@ -1323,10 +1345,12 @@ void test_setup_boundary()
 			t.replies.push_back({200, call("fresh"), ""});
 			s.approve(1);
 			CHECK(h.applies == 1 && s.proposals().all().size() == 2);
+			CHECK(json::parse(s.proposals().tool_output(1)).at("audio_settings") == "unverified");
 			CHECK(s.proposals().find(2) && s.proposals().find(2)->call_id == "fresh");
 		} else {
 			s.reject(1);
 			CHECK(h.applies == 0);
+			CHECK(json::parse(s.proposals().tool_output(1)).at("status") == "rejected_by_user");
 		}
 	}
 	Host h;

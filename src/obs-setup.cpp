@@ -7,6 +7,7 @@
 #include <QString>
 #include <algorithm>
 #include <memory>
+#include <string_view>
 
 namespace aia {
 namespace {
@@ -88,6 +89,32 @@ std::string ObsToolHost::setup_identity() const
 	return json::array({setup_revision_, field("Profile"), field("ProfileDir"), field("SceneCollection"),
 			    field("SceneCollectionFile")})
 		.dump();
+}
+
+ProfileAudio ObsToolHost::profile_audio() const
+{
+	// OBS changes the selected profile before asking to restart. Compare the live mixer with
+	// the selected configuration after the dialog returns, including a previously deferred restart.
+	auto *config = obs_frontend_get_profile_config();
+	obs_audio_info live{};
+	if (!config || !obs_get_audio_info(&live))
+		return ProfileAudio::Unverified;
+	const auto rate = config_get_uint(config, "Audio", "SampleRate");
+	if (rate && rate != live.samples_per_sec)
+		return ProfileAudio::RestartRequired;
+	const char *channels = config_get_string(config, "Audio", "ChannelSetup");
+	if (!rate || !channels || live.speakers == SPEAKERS_UNKNOWN)
+		return ProfileAudio::Unverified;
+
+	// Same channel names as OBSBasic::ResetAudio.
+	static constexpr std::pair<std::string_view, speaker_layout> layouts[] = {
+		{"Mono", SPEAKERS_MONO},   {"Stereo", SPEAKERS_STEREO}, {"2.1", SPEAKERS_2POINT1},
+		{"4.0", SPEAKERS_4POINT0}, {"4.1", SPEAKERS_4POINT1},   {"5.1", SPEAKERS_5POINT1},
+		{"7.1", SPEAKERS_7POINT1}};
+	for (const auto &[name, layout] : layouts)
+		if (name == channels)
+			return live.speakers == layout ? ProfileAudio::Current : ProfileAudio::RestartRequired;
+	return ProfileAudio::Unverified;
 }
 
 bool ObsToolHost::setup_event(obs_frontend_event event)
