@@ -1,6 +1,7 @@
 #include "api-key-file.h"
 
 #include "text-util.h"
+#include "user-data.h"
 
 #include <fstream>
 #include <iterator>
@@ -15,7 +16,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <dpapi.h>
+
 #endif
 
 namespace fs = std::filesystem;
@@ -27,33 +28,6 @@ namespace {
 constexpr const char *kTempSuffix = ".tmp";
 
 #ifdef _WIN32
-bool protect(const std::string &plain, std::vector<unsigned char> &out)
-{
-	DATA_BLOB in;
-	in.pbData = reinterpret_cast<BYTE *>(const_cast<char *>(plain.data()));
-	in.cbData = static_cast<DWORD>(plain.size());
-	DATA_BLOB blob = {};
-	if (!CryptProtectData(&in, L"ai-assistant-for-obs", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN,
-			      &blob))
-		return false;
-	out.assign(blob.pbData, blob.pbData + blob.cbData);
-	LocalFree(blob.pbData);
-	return true;
-}
-
-bool unprotect(const std::vector<unsigned char> &cipher, std::string &out)
-{
-	DATA_BLOB in;
-	in.pbData = const_cast<BYTE *>(cipher.data());
-	in.cbData = static_cast<DWORD>(cipher.size());
-	DATA_BLOB blob = {};
-	if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &blob))
-		return false;
-	out.assign(reinterpret_cast<const char *>(blob.pbData), blob.cbData);
-	LocalFree(blob.pbData);
-	return true;
-}
-
 // バックアップを作らずに置き換える。ReplaceFileW のバックアップ付きの置き換えは、削除後も旧キーの暗号文を残すため使わない
 bool replace_file(const fs::path &from, const fs::path &to)
 {
@@ -88,7 +62,7 @@ ApiKeyStatus save_api_key_file(const fs::path &dir, const std::string &key)
 		return ApiKeyStatus::InvalidKey;
 #ifdef _WIN32
 	std::vector<unsigned char> cipher;
-	if (!protect(normalized, cipher))
+	if (!protect_user_data(normalized, cipher))
 		return ApiKeyStatus::IoError;
 
 	std::error_code ec;
@@ -134,7 +108,7 @@ ApiKeyStatus load_api_key_file(const fs::path &dir, std::string &key_out)
 		return ApiKeyStatus::DecryptFailed;
 
 	std::string plain;
-	if (!unprotect(cipher, plain))
+	if (!unprotect_user_data(cipher, plain))
 		return ApiKeyStatus::DecryptFailed;
 	key_out = normalize_api_key(plain);
 	return key_out.empty() ? ApiKeyStatus::DecryptFailed : ApiKeyStatus::Ok;

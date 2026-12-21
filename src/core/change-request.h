@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include <string>
+#include <map>
 #include <vector>
 
 namespace aia {
@@ -14,6 +15,8 @@ enum class ChangeTarget {
 	SourceSetting,
 	FilterSetting,
 	SourceVisibility,
+	SourcePlacement,
+	FilterOrder,
 	FilterEnabled,
 	AudioMute,
 	AudioVolumeDb,
@@ -61,9 +64,13 @@ struct Change {
 struct ChangeRequest {
 	std::string reason;
 	std::vector<Change> changes;
+	int restore_proposal_id = 0;
+	// 復元に使う値は会話内の適用済み提案からだけ取得する。
+	nlohmann::json restore_entries;
 };
 
 struct AddRequest {
+	std::string selection;
 	std::string reason;
 	const AddKindInfo *kind = nullptr;
 	// フィルターを付けるソース
@@ -72,6 +79,19 @@ struct AddRequest {
 	std::string scene;
 	std::string name;
 	nlohmann::json settings = nlohmann::json::object();
+};
+
+struct BatchAddition {
+	AddRequest request;
+	std::string id, parent_ref, audio_key, audio_ref;
+	nlohmann::json layout;
+};
+
+struct BatchRequest {
+	std::string scene, reason;
+	std::vector<Change> changes;
+	std::vector<BatchAddition> additions;
+	nlohmann::json arguments;
 };
 
 // remove_item の要求。削除できるのは AI が追加したフィルタとソースだけで、その判定は OBS とつなぐ層で行う
@@ -94,6 +114,13 @@ template<typename T> struct Parsed {
 
 // 関数の呼び出しの arguments (JSON の文字列) を検査して取り出す。
 // OBS の状態に依存する検査 (ソースの有無、出力の稼働、出力の設定の可否) は OBS とつなぐ層で行う
+// OBS のプロパティに依存しない、追加と設定変更に共通の入力制限。
+bool allows_setting(const std::string &type_id, const std::string &key, const nlohmann::json &value);
+
+// 実行時に増えた音源候補と新規の親だけを、同じ提案内の作成結果と照合する。
+bool check_addition(nlohmann::json current, const nlohmann::json &expected, const BatchAddition &addition,
+		    const std::map<std::string, std::string> &ids);
+Parsed<BatchRequest> parse_batch(const std::string &arguments);
 Parsed<ChangeRequest> parse_change_settings(const std::string &arguments);
 Parsed<AddRequest> parse_add_item(const std::string &arguments);
 Parsed<RemoveRequest> parse_remove_item(const std::string &arguments);

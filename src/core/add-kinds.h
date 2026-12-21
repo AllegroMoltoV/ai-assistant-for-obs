@@ -7,8 +7,17 @@
 
 namespace aia {
 
-// エージェントが追加できる種類。依頼者の決定で、この 7 つ以外は追加しない (色ソースは 2026-11-12 に追加)
-enum class AddKind { NoiseSuppression, Gain, Compressor, Crop, ApplicationAudioCapture, BrowserSource, ColorSource };
+// 承認付きで追加できる種類。OBSでの登録情報と追加の許可を分ける。
+enum class AddKind {
+	NoiseSuppression,
+	Gain,
+	Compressor,
+	Crop,
+	ApplicationAudioCapture,
+	BrowserSource,
+	ColorSource,
+	Selected
+};
 
 struct AddKindInfo {
 	AddKind kind;
@@ -28,8 +37,7 @@ const AddKindInfo *find_add_kind(const std::string &name);
 // AI が追加したことを示す目印。追加したときに、追加したソースやフィルタの private settings に書く。
 // private settings はシーンコレクションとともに保存され、再起動後も残る
 // (OBS 33.0.1 の libobs/obs.c の obs_save_source と obs_load_source_type)。
-// ソースとフィルタの複製は private settings も写す (libobs/obs-source.c の obs_source_duplicate) ため、目印には追加したときの名前と、
-// フィルタなら付け先のソースの名前も入れ、名前が一致するものだけを AI が追加したものとして扱う
+// 複製にも目印が写る。削除時には obs-tools.cpp で名前と付け先に加え、UUID と配置 ID を照合する。
 inline constexpr const char *kAddedMarkKey = "ai_assistant_for_obs_added";
 inline constexpr const char *kAddedMarkNameKey = "ai_assistant_for_obs_added_name";
 inline constexpr const char *kAddedMarkParentKey = "ai_assistant_for_obs_added_parent";

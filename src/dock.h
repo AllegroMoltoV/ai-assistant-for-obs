@@ -26,6 +26,7 @@ public:
 	Dock(ToolHost &host, const std::string &locale, std::unique_ptr<Transport> transport = nullptr,
 	     QWidget *parent = nullptr);
 	~Dock() override;
+	void setup_changed();
 
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override;

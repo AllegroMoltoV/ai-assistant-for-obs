@@ -8,6 +8,8 @@
 
 ## English
 
+> This README describes the upcoming v1.1.0 build. AI Actions, batch proposals and profile switching are not included in the v1.0.5 release ZIP. The installation steps below cover released builds.
+
 Also listed on [Plugin Soko-kun](https://soko-kun.a11v.dev/plugins/allegromoltov/ai-assistant-for-obs?lang=en).
 
 An OBS Studio dock plugin where you can talk to an AI assistant about streaming problems. The assistant reads the OBS state and log, searches the web, and explains the cause. Problems that can be fixed inside OBS are fixed on the spot after you approve the change.
@@ -25,10 +27,10 @@ When streamers run into problems in OBS Studio such as "nothing shows up", "no s
 - When it searches the web for known issues, the answer includes links to the sources
 - Answers are displayed as they arrive
 - The assistant proposes changes to OBS settings and adds the filters and sources listed below. Each proposal shows the values before and after the change, and is applied only when you approve it
-- To revert a change, ask the assistant. It proposes a change back to the original values
+- To revert a settings change, ask the assistant in the same conversation. Switching profiles or scene collections or editing their lists invalidates earlier restore data.
 - A help window lists what the assistant can and cannot do
 - A gauge next to the input box shows the conversation length. From about 50%, a button to summarize the conversation and start a new one appears
-- You can open and check what was sent to OpenAI in the conversation
+- Expand a tool result in the conversation to see the content prepared for the answer. This view is not a log of moderation requests
 - The dock is available in English and Japanese. The assistant answers in the OBS display language, or in the language you write in
 
 | | |
@@ -36,7 +38,17 @@ When streamers run into problems in OBS Studio such as "nothing shows up", "no s
 | What it can do | Investigate and explain the cause, search the web, change settings inside OBS, add noise suppression, gain, compressor, and crop/pad filters and application audio capture, browser, and color sources, delete the filters and sources it added, guide you through fixes outside OBS |
 | What it cannot do | Delete scenes or sources and filters you created, start or stop streaming, recording, the replay buffer, or the virtual camera, operate anything outside OBS, save conversations, answer topics unrelated to OBS and streaming |
 
-The filters and sources added by the assistant are marked in their private settings, and can be deleted with your approval. When you ask it to delete something you created, it suggests hiding, disabling, or muting instead. Output and video settings are not changed while streaming, recording, the replay buffer, or the virtual camera is active.
+Ask for an AI Action such as “Mute ‘Desk’ whenever Program switches to ‘Break’.” Review the condition and choose Approve action. Each new entry can mute an audio source, start a dock notification timer or switch Program to a specific scene. Leaving cancels the timer. By default the plugin saves the action and asks for approval each stream. You can also choose one stream without saving or explicitly approve every later stream while the targets match. Unsaved approval expires on OBS exit. Use Saved actions to approve, disable, revoke future approval or delete. Actions run locally even after clearing the conversation. Use Stop action in the dock. Stopping does not unmute audio.
+
+With outputs stopped, you can duplicate the current profile and switch to its copy, or switch to an existing profile or scene collection. A copy may include credentials. Switching invalidates earlier proposals and selections.
+
+With all outputs stopped, you can create an empty scene, switch Program, change Preview in Studio Mode, or select an existing scene transition and adjust its duration when supported. The assistant asks before applying a proposal. Transition settings persist across switches.
+
+Describe the layout or audio changes you want in an existing scene. Review the suggested [sources and filters](docs/how-to/select-inputs.md) together. Selecting “Inspect settings” lets the assistant read settings for those items. Stop active outputs and review the proposed additions, settings and positions before approving them together. Local files require your selection. Playback may start. Recording and streaming stay off.
+
+You can ask which source and filter types OBS has registered. The seven types above are available directly. To try another installed type or add a local PNG or WAV file, stop active outputs and use `+` next to Send. Select a type or file, describe the destination scene or source in the same message, and review the proposal. Selections expire when you start a new conversation or change profiles, scene collections or their lists. Inspecting properties runs code from the selected plugin. Some types require manual setup, including device selection. A browser source can use an HTTP or HTTPS URL with your approval. The assistant waits for the OBS browser to start before adding the source. Select Reject to cancel while waiting. If the browser panel API is unavailable or incompatible, add or remove the source in OBS.
+
+The assistant checks the target and its previous value again before applying a change. If OBS has changed, review a fresh proposal. Deletion requires a matching identity saved in the item's private settings. Remove older items without that identity manually in OBS. When you ask it to delete something you created, it suggests hiding, disabling, or muting instead. Output and video settings are not changed while streaming, recording, the replay buffer, or the virtual camera is active.
 
 ### Requirements
 
@@ -49,13 +61,15 @@ OpenAI API usage is billed to your OpenAI account. The author of the plugin rece
 
 ### Data sent and data not stored
 
-- The plugin communicates only with `api.openai.com`, and only after you press Send
-- To answer, your messages and the OBS state, settings, and log that the assistant reads are sent to OpenAI. The settings include scene and source names, text source contents, image and video file paths, and browser source URLs
+- The assistant contacts `api.openai.com` when you send a message, select a suggested question or request a summary. It can continue the conversation after you select items to inspect, approve a proposal or reject it
+- To answer, your messages and the OBS state, settings, and log that the assistant reads are sent to OpenAI. The settings include profile, scene collection, scene, transition, and source names, text source contents, registered type IDs, and browser source URLs. Recognized local paths are masked. Free text can still contain sensitive information
 - Images and video are not sent
-- Before sending, your messages and the content read from OBS are checked with the OpenAI moderation API. Content that may violate the OpenAI usage policies is not sent
+- The assistant sends your messages and tool results to OpenAI for moderation. It replaces flagged content before requesting an answer. If the check fails, it stops before the next request for an answer or summary
 - Secrets such as stream keys, keys in stream URLs, query string values, passwords, and tokens are masked before sending
-- Requests are sent with `store: false`
+- Requests to the Responses API include `store: false`
 - Conversations are not saved to files. Conversation text and the API key are not written to the OBS log or the plugin log
+- AI Actions that mute local media require a fixed NTFS drive. If the file changes or cannot be verified, the action stops. Create a new action for a replacement file.
+- Saved AI Actions use Windows DPAPI in the plugin’s `actions` folder. Records include the rule, target identifiers and approval state. They exclude chat messages, execution history and the API key.
 - The API key is encrypted with Windows DPAPI and stored in `%APPDATA%\obs-studio\plugin_config\ai-assistant-for-obs\`
 
 ### Responsibility and no warranty
@@ -68,7 +82,7 @@ OpenAI API usage is billed to your OpenAI account. The author of the plugin rece
 
 | OS | Distribution | Verified |
 | --- | --- | --- |
-| Windows x64 | Prebuilt ZIP | Tested on OBS Studio 33.0.1 |
+| Windows x64 | Release ZIP or local build | Release tested on OBS Studio 33.0.1. Development build tested on 33.0.3 |
 | macOS, Linux | Not distributed | Only the GitHub Actions builds are checked. The plugin cannot be used on macOS and Linux because saving the API key is supported only on Windows |
 
 ### Installation
@@ -85,11 +99,13 @@ OpenAI API usage is billed to your OpenAI account. The author of the plugin rece
 3. Describe your problem in the input box and press "Send", or press one of the problems shown in an empty conversation. Enter sends, and Shift+Enter inserts a new line.
 4. The assistant reads the OBS state and explains the cause and how to fix it.
 5. Setting changes and filter and source additions and deletions are shown as proposals. Check the values before and after, then press "Approve and apply" or "Reject".
-6. Press "New conversation" to start another consultation. The "?" button opens the help window.
+6. Press "New chat" to start another consultation. The "?" button opens the help window.
 
-Building from source is described in the Japanese section below.
+See the [documentation index](docs/INDEX.md) for the first exercise, permission model and developer guide in Japanese. Build instructions follow in the Japanese section.
 
 ## 日本語
+
+> このREADMEでは公開準備中のv1.1.0の機能を説明します。公開版v1.0.5のZIPにAIアクション、一括提案、プロファイル切り替えは含まれません。インストール手順は公開版向けです。
 
 [配信プラグイン倉庫くん](https://soko-kun.a11v.dev/plugins/allegromoltov/ai-assistant-for-obs) にも掲載しています。
 
@@ -115,10 +131,10 @@ Building from source is described in the Japanese section below.
 - 既知の問題を Web で調べたときは、回答に出典のリンクを付けます
 - 回答は、届いた分から順に表示します。最初の文が届くまでと、AI アシスタントが OBS の状態を読んでいる間は、考えています… と表示します
 - OBS の中の設定の変更と、下の表に挙げた種類のフィルタとソースの追加を提案します。提案では変更の前と後の値を示し、利用者が承認したときだけ適用します。出力の設定の提案では、変更が反映される時期も示します
-- 元に戻すボタンはありません。元に戻してと頼むと、AI アシスタントがこの会話で適用した変更の前の値に戻す提案を出します。適用の記録は「新しい会話」を押すか OBS を終了するまでの間だけ持ち、ファイルには保存しません
+- 設定を元に戻すときは、同じ会話で復元を依頼します。プロファイルやシーンコレクションの切り替えと一覧の変更で、それ以前の復元情報が無効になります。復元情報をファイルに保存しません
 - 空の会話の画面に、できることとできないことを整理したヘルプを表示します。会話の途中でも「?」のボタンで、同じヘルプを別の窓に出せます
 - 入力欄の横のゲージで、会話の長さを確かめられます。10% ずつのブロックが溜まり、50%・70%・90% で色が変わります。ゲージにマウスを重ねると、説明と残りの割合が出ます。長くなると段階ごとに知らせ、約 50% からは「会話を要約し新規会話を開始」のボタンを出します。上限の手前では送信を止めます
-- OpenAI に送った内容は、会話の中で開いて確かめられます
+- 会話の中でツールの結果を開くと、回答用に用意した内容を確認できます。検査用の送信履歴は表示しません
 - 日本語と英語の表示に対応しています。AI アシスタントは OBS の表示言語で答え、利用者が別の言語で書いたときはその言語で答えます
 - このプラグイン自体の使い方や料金、送るデータについての質問にも答えます
 
@@ -129,7 +145,19 @@ Building from source is described in the Japanese section below.
 | できること | 原因の調査と説明、Web の調査、OBS の中の設定の変更、ノイズ抑制・ゲイン・コンプレッサー・クロップ/パッドのフィルタとアプリケーション音声キャプチャ・ブラウザソース・色ソースの追加、AI アシスタントが追加したフィルタとソースの削除、OBS の外の直し方の案内 |
 | できないこと | シーンと、利用者が作ったソース・フィルタの削除、配信・録画・リプレイバッファ・仮想カメラの開始と停止、OBS の外の操作、会話の保存、OBS と配信に関係ない話題への回答 |
 
-AI アシスタントが追加したフィルタとソースには目印を付け、承認を得て削除できます。目印は、追加したソースとフィルタの private settings に書き、シーンコレクションとともに保存されます。利用者が作ったものの削除を頼まれたときは、代わりに非表示・無効・ミュートを提案します。削除は取り消せません。出力と映像の設定は、配信・録画・リプレイバッファ・仮想カメラのいずれかが動作している間は変えません。映像エンコーダのように、プラグインから反映できない出力の設定は、OBS の設定画面での手順を案内します。
+[AIアクション](docs/how-to/actions.md)で『配信画面がシーン「休憩」に切り替わったらマイク「卓上」をミュートして』のように依頼できます。時間を指定した通知やシーン切り替えにも対応します。既定でアクションを保存し、配信ごとに承認を求めます。保存しない設定や、対象が同じ間だけ次の配信以降も毎回再承認を省く設定も選べます。承認後にこのPCで実行します。会話を消しても動作が続きます。配信中に「アクションを停止」を押すと、その配信分を止められます。
+
+出力停止中に[プロファイルの複製やシーンコレクションの切り替え](docs/how-to/switch-setups.md)を依頼できます。複製すると使用中のプロファイルが複製先に変わります。認証情報も複製される場合があります。
+
+出力を停止すると、[シーンの作成と切り替え](docs/how-to/prepare-scenes.md)、シーントランジションの選択と時間変更を依頼できます。スタジオモードでプレビューだけを変更することもできます。
+
+作りたい画面や音の調整内容を伝えてください。[候補の一覧](docs/how-to/select-inputs.md)で「設定を調べる」を押すと、選んだ対象の設定情報をAIに送ります。配信や録画などを停止すると、既存シーンへの追加や設定変更、配置をまとめて承認できます。音源の再生が始まる場合があります。配信や録画は開始しません。
+
+OBSに登録されたソースとフィルタの種類をAIアシスタントに尋ねられます。上記の7種類に加えて、ドックの「＋」で選んだ種類やPNG画像、WAV音源の追加を提案できます。[素材とプラグインを選ぶ手順](docs/how-to/select-inputs.md)を参照してください。機器を選ぶときはOBSの設定画面を使ってください。ブラウザソースのURLには承認後にHTTPまたはHTTPSのアドレスを設定できます。ブラウザの起動が完了するとソースを追加します。起動中に「拒否」を押すと追加を中止できます。対応するブラウザパネルAPIが使えない場合はOBSで追加・削除してください。
+
+AIアシスタントは適用直前に対象と変更前の値を照合します。対象や値が変わった場合は、改めて提案を依頼してください。削除には追加時に記録した識別情報が必要です。識別情報のない旧版の項目を削除するときはOBSで操作してください。
+
+利用者が作ったものの削除を頼まれたときは、代わりに非表示・無効・ミュートを提案します。削除は取り消せません。出力と映像の設定は、配信・録画・リプレイバッファ・仮想カメラのいずれかが動作している間は変えません。映像エンコーダのように、プラグインから反映できない出力の設定は、OBS の設定画面での手順を案内します。
 
 ### 必要なもの
 
@@ -151,13 +179,15 @@ OpenAI API の利用料金は、利用者の OpenAI アカウントに請求さ�
 
 ### 送信するデータと保存しないもの
 
-- プラグインが通信する相手は `api.openai.com` だけです。利用者が送信を押すまで通信しません
-- 相談に答えるため、利用者の発言と、AI アシスタントが読んだ OBS の状態・設定・ログを OpenAI に送ります。設定には、シーンとソースの名前、テキストソースの本文、画像や動画のファイルのパス、ブラウザソースの URL が含まれます
+- メッセージの送信、質問例の選択、会話の要約で`api.openai.com`と通信します。設定を調べる対象の選択や提案の承認・拒否の後にも、回答を続けるために通信します
+- 相談に答えるため、利用者の発言と、AI アシスタントが読んだ OBS の状態・設定・ログを OpenAI に送ります。設定には、プロファイル、シーンコレクション、シーン、トランジション、ソースの名前、テキストソースの本文、登録された種類のID、ブラウザソースのURLが含まれます。検出したローカルパスを伏せます。自由に入力した文章に個人情報が残る場合があります
 - 画像や映像は送りません
-- 送る前に、利用者の発言と OBS から読んだ内容を、OpenAI のモデレーション API で検査します。OpenAI の利用ポリシーに反するおそれがあると判定された内容は送らず、ドックで知らせます。検査ができなかったときは何も送りません。モデレーション API の利用料金はかかりません
+- 利用者の発言とツールの結果を検査のためにOpenAIに送ります。検査で問題を指摘された内容を代替文に置き換えてから回答を求めます。検査結果を取得できない場合は、次の回答や要約を求めずに処理を止めます
 - ストリームキー、配信の URL に含まれるキー、URL のクエリ文字列の値、パスワードやトークンのような秘匿情報は、送る前に伏せます
-- 要求には、OpenAI 側に応答を保存させない指定の `store: false` を付けています
+- Responses APIへの要求には、応答の保存を無効にする `store: false` を付けています
 - 会話の履歴をファイルに保存しません。OBS のログとプラグインのログにも、会話の本文と API キーを書きません
+- ローカル音源をミュートするAIアクションには、NTFS形式の固定ドライブが必要です。音源が変わったときや照合できないときに、そのアクションが止まります。差し替え後の音源には新しいアクションを依頼してください。
+- 保存したAIアクションをWindowsのDPAPIで保護し、プラグイン設定フォルダーの`actions`に保存します。保存内容は条件、操作、対象の識別情報、承認状態です。会話、実行履歴、APIキーを含めません
 - API キーは、Windows の DPAPI で暗号化して `%APPDATA%\obs-studio\plugin_config\ai-assistant-for-obs\` に保存します
 
 ### 利用者の責任と無保証
@@ -170,7 +200,7 @@ OpenAI API の利用料金は、利用者の OpenAI アカウントに請求さ�
 
 | OS | 配布の方法 | 確認の範囲 |
 | --- | --- | --- |
-| Windows x64 | ビルド済みの ZIP | OBS Studio 33.0.1 で動作を確認 |
+| Windows x64 | 公開版のZIP、開発版のローカルビルド | 公開版をOBS Studio 33.0.1、開発版を33.0.3で検証 |
 | macOS、Linux | 配布しない | GitHub Actions でビルドが通ることだけを確かめます。API キーの保存が Windows だけに対応しているため、macOS と Linux の OBS ではこのプラグインを使えません |
 
 ### インストール
@@ -213,6 +243,8 @@ C:\ProgramData\obs-studio\plugins\
 | `data/locale/` | 画面の文言 |
 | `docs/` | 調査レポートと記録。索引は `docs/INDEX.md` |
 
+[文書索引](docs/INDEX.md)から、色ソースの入門、操作の追加方法、権限の設計と試験を参照できます。
+
 ### ソースからのビルド
 
 依存ライブラリは [obs-plugintemplate](https://github.com/obsproject/obs-plugintemplate) の仕組みで自動的に取得します。Windows では Visual Studio 2026 と CMake 3.28 以降が必要です。
@@ -241,6 +273,12 @@ ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
 Anthropic Claude Code is used for almost the entire development process, including requirements research, source code, build configuration, tests, and documentation. The logo was chosen by the author from three SVG proposals created by Claude Code. The [SVG source](docs/images/logo.svg) is included in the repository.
 
 ## 更新情報
+
+### 開発版
+
+- OBSに登録された種類から候補を選び、設定の取得と変更を別々に確認できます。複数のソース、フィルタ、配置をまとめて提案できます。
+- 出力停止中にシーン、トランジション、プロファイル、シーンコレクションを操作できます。
+- 配信中に実行するAIアクションを承認し、保存方法と承認期間を選べます。
 
 ### v1.0.5
 

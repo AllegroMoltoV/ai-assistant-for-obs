@@ -1,6 +1,7 @@
 #include "conversation.h"
 
 #include "moderation.h"
+#include "secrets.h"
 
 namespace aia {
 
@@ -16,11 +17,36 @@ constexpr const char *kSummaryRequest =
 	"Write it in the same language as your earlier replies in this conversation, which follow the language "
 	"rule in the instructions. Do not switch to the language of this request.";
 
+// 関数の引数では key は設定項目名を指す。設定値は JSON 文字列の内側まで検査する。
+json safe_arguments(json args)
+{
+	if (!args.is_object())
+		return json::object();
+	for (auto &field : args.items()) {
+		auto &value = field.value();
+		if (field.key() == "changes" && value.is_array()) {
+			for (auto &change : value)
+				change = safe_arguments(change);
+		} else if ((field.key() == "settings_json" || field.key() == "value_json") && value.is_string()) {
+			const auto inner = json::parse(value.get<std::string>(), nullptr, false);
+			const auto key = args.find("key");
+			const bool sensitive = key != args.end() && key->is_string() &&
+					       is_secret_field_name(key->get<std::string>());
+			value = inner.is_discarded() || sensitive ? json(kMaskedValue).dump()
+								  : mask_secrets_in_json(inner).dump();
+		} else if (field.key() != "key" && is_secret_field_name(field.key()))
+			value = kMaskedValue;
+		else
+			value = mask_secrets_in_json(value);
+	}
+	return args;
+}
+
 } // namespace
 
 void Conversation::add_user_message(const std::string &text)
 {
-	items_.push_back(user_message_item(text));
+	items_.push_back(user_message_item(mask_secrets_in_text(text)));
 	display_.push_back({DisplayEntry::Kind::User, text});
 	display_of_item_[items_.size() - 1] = display_.size() - 1;
 }
@@ -28,7 +54,16 @@ void Conversation::add_user_message(const std::string &text)
 void Conversation::add_response(const ParsedResponse &response)
 {
 	for (const auto &item : response.output_items)
-		items_.push_back(item);
+		if (item.value("type", "") == "function_call" && item.contains("arguments") &&
+		    item["arguments"].is_string()) {
+			auto safe = item;
+			auto args = json::parse(item["arguments"].get<std::string>(), nullptr, false);
+			safe["arguments"] = safe_arguments(std::move(args)).dump();
+			items_.push_back(std::move(safe));
+		} else if (item.value("type", "") == "reasoning")
+			items_.push_back(item);
+		else
+			items_.push_back(mask_secrets_in_json(item));
 	for (const auto &call : response.function_calls)
 		pending_calls_.insert(call.call_id);
 	if (!response.text.empty()) {
@@ -41,9 +76,12 @@ void Conversation::add_response(const ParsedResponse &response)
 void Conversation::add_tool_result(const std::string &call_id, const std::string &tool_name,
 				   const std::string &sent_text)
 {
-	items_.push_back(function_call_output_item(call_id, sent_text));
+	const auto parsed = json::parse(sent_text, nullptr, false);
+	const auto safe = parsed.is_object() || parsed.is_array() ? mask_secrets_in_json(parsed).dump()
+								  : mask_secrets_in_text(sent_text);
+	items_.push_back(function_call_output_item(call_id, safe));
 	pending_calls_.erase(call_id);
-	DisplayEntry entry{DisplayEntry::Kind::ToolResult, sent_text};
+	DisplayEntry entry{DisplayEntry::Kind::ToolResult, safe};
 	entry.tool_name = tool_name;
 	display_.push_back(std::move(entry));
 	display_of_item_[items_.size() - 1] = display_.size() - 1;
@@ -85,7 +123,7 @@ json Conversation::build_summary_request(const ModelConfig &config, const std::s
 void Conversation::start_with_summary(const std::string &summary)
 {
 	clear();
-	summary_ = summary;
+	summary_ = mask_secrets_in_text(summary);
 	display_.push_back({DisplayEntry::Kind::Summary, summary});
 }
 

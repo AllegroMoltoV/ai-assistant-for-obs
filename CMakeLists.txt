@@ -135,6 +135,12 @@ if(AIA_BUILD_DOCK_PREVIEW)
   set_target_properties(aia-dock-preview PROPERTIES AUTOMOC ON)
 endif()
 
+option(AIA_BUILD_OBS_E2E "Build the isolated OBS UI test module" OFF)
+if(AIA_BUILD_OBS_E2E)
+  add_library(aia-e2e MODULE tools/obs-e2e/journey.cpp)
+  target_link_libraries(aia-e2e PRIVATE OBS::libobs OBS::obs-frontend-api Qt6::Core Qt6::Widgets)
+endif()
+
 # ビルドの直後に OBS のプラグインのフォルダーへ配置する。
 # 導入先はほかのプラグインと共有のため既定は OFF とし、実機で確かめるときだけ ON にする
 option(ENABLE_POST_BUILD_INSTALL "Run cmake --install after build" OFF)

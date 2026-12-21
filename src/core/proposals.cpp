@@ -1,4 +1,6 @@
 #include "proposals.h"
+#include "tool-definitions.h"
+#include "secrets.h"
 
 #include <algorithm>
 
@@ -22,6 +24,10 @@ ChangeDecision decide_change(const Change &change, const OutputActivity &activit
 bool changes_audio_immediately(ChangeTarget target)
 {
 	switch (target) {
+	case ChangeTarget::SourceSetting:
+	case ChangeTarget::FilterSetting:
+	case ChangeTarget::FilterEnabled:
+	case ChangeTarget::SourceVisibility:
 	case ChangeTarget::AudioMute:
 	case ChangeTarget::AudioVolumeDb:
 	case ChangeTarget::AudioMonitoring:
@@ -35,8 +41,8 @@ bool changes_audio_immediately(ChangeTarget target)
 
 bool changes_audio_immediately(AddKind kind)
 {
-	return kind == AddKind::NoiseSuppression || kind == AddKind::Gain || kind == AddKind::Compressor ||
-	       kind == AddKind::ApplicationAudioCapture;
+	return kind == AddKind::BrowserSource || kind == AddKind::NoiseSuppression || kind == AddKind::Gain ||
+	       kind == AddKind::Compressor || kind == AddKind::ApplicationAudioCapture;
 }
 
 const char *proposal_state_name(ProposalState state)
@@ -48,6 +54,8 @@ const char *proposal_state_name(ProposalState state)
 		return "applied";
 	case ProposalState::Rejected:
 		return "rejected_by_user";
+	case ProposalState::Expired:
+		return "expired";
 	case ProposalState::Failed:
 		return "failed";
 	}
@@ -74,13 +82,26 @@ Proposal *ProposalBook::find_mutable(int id)
 	return const_cast<Proposal *>(static_cast<const ProposalBook *>(this)->find(id));
 }
 
-bool ProposalBook::mark_applied(int id)
+bool ProposalBook::mark_applied(int id, const std::vector<bool> &choices)
 {
 	Proposal *p = find_mutable(id);
 	if (!p || p->state != ProposalState::Pending)
 		return false;
+	if (!choices.empty()) {
+		if (choices.size() != p->items.size())
+			return false;
+		for (size_t i = 0; i < choices.size(); ++i)
+			p->items[i].record["included"] = bool(choices[i]);
+	}
 	p->state = ProposalState::Applied;
 	return true;
+}
+
+void ProposalBook::expire(int id)
+{
+	auto *p = find_mutable(id);
+	if (p && p->state == ProposalState::Pending)
+		p->state = ProposalState::Expired;
 }
 
 bool ProposalBook::mark_rejected(int id)
@@ -108,32 +129,40 @@ std::string ProposalBook::tool_output(int id) const
 	if (!p)
 		return R"({"status":"unknown_proposal"})";
 	nlohmann::json out = {{"proposal_id", p->id}, {"status", proposal_state_name(p->state)}};
+	if (p->tool == kToolAction && p->state == ProposalState::Applied)
+		out["status"] = "armed";
 	if (!p->error.empty())
-		out["error"] = p->error;
+		out["error"] = "OBS could not apply this proposal";
 	nlohmann::json items = nlohmann::json::array();
 	for (const auto &item : p->items) {
 		nlohmann::json entry = {{"label", item.label}};
 		switch (item.kind) {
 		case ProposalItemKind::Change:
 			entry["operation"] = "change";
-			entry["before"] = item.before;
-			entry["after"] = item.after;
+			// ソースやエンコーダーの表示値には任意の文字列や資格情報が含まれる。
+			if (const auto target = item.record.value("target", ""); target.rfind("audio_", 0) == 0 ||
+										 target == "filter_enabled" ||
+										 target == "source_visibility") {
+				entry["before"] = item.before;
+				entry["after"] = item.after;
+			}
 			entry["applies"] = apply_timing_name(item.timing);
 			break;
 		case ProposalItemKind::Add:
 			entry["operation"] = "add";
-			entry["settings"] = item.after;
 			break;
 		case ProposalItemKind::Remove:
 			entry["operation"] = "remove";
 			break;
 		}
-		if (item.record.is_object())
-			entry.update(item.record);
+		for (const auto *field : {"target", "kind", "scene", "source", "filter", "name"}) {
+			if (item.record.contains(field))
+				entry[field] = item.record.at(field);
+		}
 		items.push_back(std::move(entry));
 	}
 	out["items"] = std::move(items);
-	return out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+	return mask_secrets_in_json(out).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 std::vector<ApplyTiming> notable_timings(const Proposal &proposal)

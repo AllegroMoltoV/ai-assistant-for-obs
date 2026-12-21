@@ -48,7 +48,8 @@ bool contains_word(const std::string &text, const char *word)
 void test_no_forbidden_tools()
 {
 	const auto &tools = function_tools();
-	CHECK(tools.size() == 7);
+	CHECK(find_function_tool(kToolListSourceTypes) != nullptr);
+	CHECK(find_function_tool("unknown_operation") == nullptr);
 	int removals = 0;
 	for (const auto &tool : tools) {
 		const std::string name = tool.name;
@@ -62,15 +63,16 @@ void test_no_forbidden_tools()
 	}
 	CHECK(removals == 1);
 
-	int operations = 0;
+	std::set<std::string> operations;
 	for (const auto &tool : tools) {
 		if (tool.kind == ToolKind::Operation) {
-			++operations;
-			const std::string name = tool.name;
-			CHECK(name == kToolChangeSettings || name == kToolAddItem || name == kToolRemoveItem);
+			operations.insert(tool.name);
 		}
 	}
-	CHECK(operations == 3);
+	const std::set<std::string> expected_operations = {kToolAddItem, kToolRemoveItem, kToolChangeSettings,
+							   kToolBatch,   kToolInspect,    kToolScene,
+							   kToolSetup,   kToolAction};
+	CHECK(operations == expected_operations);
 
 	// 削除の対象はフィルタとソースだけで、シーンは選べない。説明でも追加したものに限ることを示す
 	for (const auto &tool : build_tools_json()) {
@@ -90,12 +92,12 @@ void test_no_forbidden_tools()
 	}
 }
 
-// tools 配列が Web 検索と 7 つの関数で、strict のスキーマの条件を満たすこと
+// tools 配列が Web 検索と登録した関数で、strict のスキーマの条件を満たすこと
 void test_tools_json()
 {
 	const json tools = build_tools_json();
 	CHECK(tools.is_array());
-	CHECK(tools.size() == 8);
+	CHECK(tools.size() == function_tools().size() + 1);
 	CHECK(tools[0]["type"] == "web_search");
 
 	std::set<std::string> names;
@@ -109,9 +111,11 @@ void test_tools_json()
 		CHECK(params["required"].size() == params["properties"].size());
 		CHECK(find_function_tool(tool["name"].get<std::string>()) != nullptr);
 	}
-	CHECK(names.size() == 7);
+	CHECK(names.size() == function_tools().size());
+	for (const auto &info : function_tools())
+		CHECK(names.count(info.name) == 1);
 
-	// add_item の kind の候補が決めた 7 つと一致すること (色ソースは 2026-11-12 の依頼者の決定で追加)
+	// 固定の7種類と、利用者が選んだ対象だけを受け付ける。
 	for (const auto &tool : tools) {
 		if (tool.value("name", "") != kToolAddItem)
 			continue;
@@ -120,8 +124,8 @@ void test_tools_json()
 		for (const auto &kind : kinds)
 			listed.insert(kind.get<std::string>());
 		const std::set<std::string> expected = {
-			"noise_suppression",         "gain",           "compressor",  "crop",
-			"application_audio_capture", "browser_source", "color_source"};
+			"noise_suppression",         "gain",           "compressor",   "crop",
+			"application_audio_capture", "browser_source", "color_source", "selected"};
 		CHECK(listed == expected);
 		// 入れ子のオブジェクトにも strict の条件がかかる
 	}
@@ -199,6 +203,20 @@ void test_added_mark()
 
 void test_parse_add_item()
 {
+	CHECK(!parse_add_item(R"({"kind":"selected","scene":"Main","name":"X"})").ok);
+	CHECK(parse_add_item(R"({"kind":"selected","selection":"S1","scene":"Main","name":"X"})").ok);
+	CHECK(!parse_add_item(
+		       R"({"kind":"selected","selection":"S1","scene":"Main","name":"X","settings_json":"{\"url\":\"https://example.test/\"}"})")
+		       .ok);
+	CHECK(!allows_setting("ffmpeg_source", "is_local_file", false));
+	CHECK(!allows_setting("ffmpeg_source", "input", "file"));
+	CHECK(!allows_setting("image_source", "file", "x.png"));
+	CHECK(allows_setting("browser_source", "url", "https://example.test/"));
+	CHECK(!allows_setting("other", "url", "https://example.test/"));
+	CHECK(!allows_setting("browser_source", "url", "file:///private"));
+	CHECK(!allows_setting("browser_source", "url", false));
+	CHECK(!allows_setting("other", "config", json{{"token", "test"}}));
+	CHECK(!allows_setting("other", "device_id", "test"));
 	auto ok = parse_add_item(
 		R"({"reason":"r","kind":"noise_suppression","source":"Mic","scene":null,"name":"Noise","settings_json":"{}"})");
 	CHECK(ok.ok);
@@ -377,7 +395,7 @@ void test_build_request()
 	CHECK(request["store"] == false);
 	CHECK(request["reasoning"]["effort"] == "low");
 	CHECK(request["instructions"] == "inst");
-	CHECK(request["tools"].size() == 8);
+	CHECK(request["tools"] == build_tools_json());
 	CHECK(request["input"].size() == 1);
 	CHECK(request["input"][0]["role"] == "user");
 	bool has_encrypted = false;
@@ -464,6 +482,27 @@ void test_parse_response()
 
 void test_tool_output_limits()
 {
+	json rows = json::array(), received = json::array();
+	for (int i = 0; i < 900; ++i)
+		rows.push_back({{"name", "未知のソース"}, {"id", i}});
+	size_t offset = 0;
+	for (;;) {
+		auto raw = type_page(rows, offset);
+		CHECK(raw.size() <= kToolOutputMaxBytes);
+		auto page = json::parse(raw);
+		for (const auto &row : page.at("types"))
+			received.push_back(row);
+		if (page.at("next_offset").is_null())
+			break;
+		size_t next = page.at("next_offset");
+		CHECK(next > offset);
+		if (next <= offset)
+			break;
+		offset = next;
+	}
+	CHECK(offset > 0 && received == rows);
+	CHECK(json::parse(type_page(rows, 901)).contains("error"));
+	CHECK(json::parse(type_page(json::array({std::string(300, 'x'), 1}), 0, 100)).at("next_offset") == 1);
 	CHECK(limit_head("short", 10) == "short");
 	CHECK(limit_tail("short", 10) == "short");
 
@@ -599,12 +638,12 @@ void test_changes_audio_immediately()
 	CHECK(changes_audio_immediately(ChangeTarget::AudioMonitoring));
 	CHECK(changes_audio_immediately(ChangeTarget::AudioSyncOffsetMs));
 	CHECK(changes_audio_immediately(ChangeTarget::AudioTracks));
-	CHECK(!changes_audio_immediately(ChangeTarget::SourceVisibility));
+	CHECK(changes_audio_immediately(ChangeTarget::SourceVisibility));
 	CHECK(!changes_audio_immediately(ChangeTarget::OutputSetting));
 	CHECK(changes_audio_immediately(AddKind::NoiseSuppression));
 	CHECK(changes_audio_immediately(AddKind::Compressor));
 	CHECK(!changes_audio_immediately(AddKind::Crop));
-	CHECK(!changes_audio_immediately(AddKind::BrowserSource));
+	CHECK(changes_audio_immediately(AddKind::BrowserSource));
 }
 
 Proposal proposal_for(const char *label)
@@ -640,8 +679,8 @@ void test_proposal_book()
 	CHECK(item["label"] == "Micの音量");
 	CHECK(item["before"] == "-10.0 dB");
 	CHECK(item["after"] == "-6.0 dB");
-	CHECK(item["before_value_json"] == "-10.0");
-	CHECK(item["after_value_json"] == "-6.0");
+	CHECK(!item.contains("before_value_json"));
+	CHECK(!item.contains("after_value_json"));
 	CHECK(item["target"] == "audio_volume_db");
 	CHECK(item["applies"] == "immediately");
 
@@ -653,7 +692,7 @@ void test_proposal_book()
 	CHECK(book.mark_failed(d, "source not found"));
 	const json failed = json::parse(book.tool_output(d));
 	CHECK(failed["status"] == "failed");
-	CHECK(failed["error"] == "source not found");
+	CHECK(failed["error"] == "OBS could not apply this proposal");
 	CHECK(json::parse(book.tool_output(999))["status"] == "unknown_proposal");
 
 	// 追加は remove_item の引数の形で記録し、削除は名前だけを返す
@@ -666,6 +705,7 @@ void test_proposal_book()
 	CHECK(added["items"][0]["kind"] == "filter");
 	CHECK(added["items"][0]["name"] == "Noise");
 	CHECK(!added["items"][0].contains("applies"));
+	CHECK(!added["items"][0].contains("settings"));
 	Proposal remove;
 	remove.tool = kToolRemoveItem;
 	remove.items.push_back({"Micのフィルタ「Noise」(ノイズ抑制)", "", "", ProposalItemKind::Remove});
@@ -731,6 +771,24 @@ void test_length_gauge()
 
 void test_conversation_length_and_carry_over()
 {
+	{
+		Conversation history;
+		history.add_user_message(R"(file C:\privateFixture\a b.png)");
+		ParsedResponse call;
+		json changes = json::array({{{"key", "password"}, {"value_json", R"("privateFixture")"}},
+					    {{"key", "width"}, {"value_json", "720"}}});
+		call.output_items.push_back({{"type", "function_call"},
+					     {"call_id", "secret"},
+					     {"arguments", json{{"changes", changes}}.dump()}});
+		history.add_response(call);
+		history.add_tool_result("secret", kToolGetSourceDetails,
+					R"({"settings":{"token":"privateFixture","file":"privateFixture.png"}})");
+		const auto request = json(history.request_items()).dump();
+		CHECK(!contains_word(request, "privateFixture"));
+		CHECK(contains_word(request, "width"));
+		CHECK(!contains_word(history.build_summary_request(ModelConfig{}, "inst", build_tools_json()).dump(),
+				     "privateFixture"));
+	}
 	Conversation conv;
 	conv.add_user_message("映らない");
 	conv.add_response(response_with_call("call_1"));
@@ -884,8 +942,12 @@ public:
 			result.error = "guide only";
 			return result;
 		}
-		for (const auto &change : request.changes)
-			result.value.items.push_back({change.source, "0", change.value.dump()});
+		for (const auto &change : request.changes) {
+			ProposalItem item{change.source, "0", change.value.dump()};
+			if (change.target == ChangeTarget::AudioVolumeDb)
+				item.record = {{"target", "audio_volume_db"}};
+			result.value.items.push_back(item);
+		}
 		result.ok = true;
 		return result;
 	}
@@ -997,6 +1059,473 @@ void test_session_empty_or_cut_reply()
 	CHECK(session.conversation().display().back().text == kNoticeIncomplete);
 }
 
+void test_local_restore()
+{
+	const std::string undo = R"({"changes":[],"restore_proposal_id":1})";
+	CHECK(!parse_change_settings(R"({"changes":[],"restore_proposal_id":0})").ok);
+	auto mixed = json::parse(kVolumeArgs);
+	mixed["restore_proposal_id"] = 1;
+	CHECK(!parse_change_settings(mixed.dump()).ok);
+	CHECK(!parse_change_settings(one_change("source_setting", "Web", R"("\u002a**")", "url")).ok);
+
+	struct LocalHost : FakeHost {
+		bool restored = false;
+		Parsed<Proposal> prepare_change(const ChangeRequest &request) override
+		{
+			Parsed<Proposal> result;
+			const json entries = json::array({{{"before", "privateFixture"}, {"after", "new"}}});
+			if (request.restore_proposal_id)
+				restored = request.restore_entries == entries;
+			ProposalItem item{"Web", "privateFixture", "new"};
+			item.record = {{"target", "source_setting"}, {"before_value_json", "privateFixture"}};
+			result.value.items.push_back(item);
+			result.value.apply_data = {{"kind", "change"}, {"changes", entries}};
+			result.ok = true;
+			return result;
+		}
+		bool apply(const Proposal &, std::string &error) override
+		{
+			++applies;
+			if (!apply_ok)
+				error = "privateFixture";
+			return apply_ok;
+		}
+	};
+	for (auto outcome : {ProposalState::Applied, ProposalState::Rejected, ProposalState::Failed}) {
+		FakeTransport transport;
+		LocalHost host;
+		Session session(transport, host);
+		auto send = [&](const char *id, const std::string &args) {
+			transport.replies.push_back({200, FakeTransport::call_body(id, kToolChangeSettings, args), ""});
+			session.send_user_message("設定");
+		};
+		send("c1", one_change("source_setting", "Web", R"("https://example.test/new")", "url"));
+		host.apply_ok = outcome != ProposalState::Failed;
+		if (outcome == ProposalState::Rejected)
+			session.reject(1);
+		else
+			session.approve(1);
+		CHECK(session.proposals().find(1) && session.proposals().find(1)->state == outcome);
+		send("c2", undo);
+		CHECK(host.restored == (outcome == ProposalState::Applied));
+		if (host.restored) {
+			CHECK(session.state() == SessionState::AwaitingApproval);
+			CHECK(host.applies == 1);
+			session.approve(2);
+			CHECK(host.applies == 2);
+		}
+		CHECK(session.state() == SessionState::Idle);
+		session.clear();
+		send("c3", undo);
+		CHECK(session.state() == SessionState::Idle);
+		CHECK(!transport.moderation_requests.empty());
+		CHECK(json(transport.moderation_requests).dump().find("privateFixture") == std::string::npos);
+		CHECK(json(transport.requests).dump().find("privateFixture") == std::string::npos);
+	}
+}
+
+void test_action_edges()
+{
+	using namespace std::chrono;
+	SceneTrigger t;
+	auto now = SceneTrigger::Time{};
+	CHECK(!t.observe(true, now, 0));
+	CHECK(!t.observe(true, now + seconds(1), 0));
+	CHECK(!t.observe(false, now + seconds(2), 0));
+	CHECK(t.observe(true, now + seconds(3), 0));
+	CHECK(!t.observe(true, now + seconds(4), 0));
+	t.reset();
+	CHECK(!t.observe(false, now, 5));
+	CHECK(!t.observe(true, now + seconds(1), 5));
+	CHECK(!t.observe(false, now + seconds(6), 5));
+	CHECK(!t.observe(true, now + seconds(7), 5));
+	CHECK(!t.observe(true, now + seconds(11), 5));
+	CHECK(t.observe(true, now + seconds(12), 5));
+	CHECK(!t.observe(true, now + seconds(13), 5));
+	std::vector<Action> path = {{"A", "switch", "B", 1}, {"B", "switch", "C", 0}};
+	CHECK(conflicts(path, {"C", "switch", "A", 2}));
+	CHECK(conflicts(path, {"A", "switch", "C", 0}));
+	CHECK(!conflicts(path, {"C", "mute", "Mic", 0}));
+	json args = {{"scene", "Break"}, {"operation", "mute"}, {"target", "Mic"}, {"seconds", 0}};
+	CHECK(parse_action(args.dump()).ok);
+	for (auto key : {"unmute", "start_streaming", "switch_profile", "execute"}) {
+		args["operation"] = key;
+		CHECK(!parse_action(args.dump()).ok);
+	}
+	args["operation"] = "mute";
+	args["extra"] = true;
+	CHECK(!parse_action(args.dump()).ok);
+}
+
+void test_action_target()
+{
+	CHECK(!specific_device("DEFAULT") && !specific_device("default") && !specific_device(""));
+	CHECK(specific_device("endpoint-1"));
+	json before = {{"collection", "Studio"},
+		       {"scene", "a"},
+		       {"mute", json::array({"source", "wasapi_input_capture", "endpoint-1"})}};
+	auto changed = before;
+	changed["mute"][2] = "endpoint-2";
+	CHECK(std::string(binding_change(before, changed)) == "Action.AudioChanged");
+	changed = before;
+	changed["collection"] = "Copy";
+	CHECK(std::string(binding_change(before, changed)) == "Action.CollectionChanged");
+	changed = before;
+	changed["scene"] = "other";
+	CHECK(std::string(binding_change(before, changed)) == "Action.SceneChanged");
+	changed = before;
+	changed["extra"] = true;
+	CHECK(binding_change(before, changed) != nullptr);
+	CHECK(!binding_change(before, before));
+	auto legacy = before;
+	legacy["asset"] = "old-metadata";
+	auto audio = before;
+	audio["asset"] = {{"ntfs", "revision-1"}};
+	CHECK(std::string(binding_change(legacy, audio)) == "Action.FileLegacy");
+	CHECK(!binding_change(audio, audio));
+	changed = audio;
+	changed["asset"]["ntfs"] = "revision-2";
+	CHECK(std::string(binding_change(audio, changed)) == "Action.FileChanged");
+}
+
+void test_action_permission()
+{
+	struct Host : FakeHost {
+		std::vector<Approval> grants;
+		Parsed<Proposal> prepare_action(const Action &) override { return {true, {}, {}}; }
+		bool arm_action(const Proposal &, Approval mode, std::string &) override
+		{
+			grants.push_back(mode);
+			return true;
+		}
+	};
+	for (bool forged : {true, false}) {
+		Host h;
+		FakeTransport t;
+		Session session(t, h);
+		json args = {{"scene", "Break"}, {"operation", "notify"}, {"target", nullptr}, {"seconds", 30}};
+		if (forged)
+			args["always"] = true;
+		t.replies.push_back({200, FakeTransport::call_body("a", kToolAction, args.dump()), ""});
+		t.replies.push_back({200, FakeTransport::text_body("done"), ""});
+		session.send_user_message("Notify");
+		CHECK(h.grants.empty());
+		if (forged) {
+			CHECK(session.proposals().all().empty());
+			session.approve(1, Approval::Always);
+			CHECK(h.grants.empty());
+		} else {
+			CHECK(session.state() == SessionState::AwaitingApproval);
+			session.approve(1);
+			session.approve(1, Approval::Always);
+			CHECK(h.grants == std::vector<Approval>{Approval::Ask});
+			CHECK(json::parse(session.proposals().tool_output(1)).at("status") == "armed");
+		}
+		CHECK(h.applies == 0);
+	}
+}
+
+void test_setup_boundary()
+{
+	struct Host : FakeHost {
+		int revision = 0;
+		bool cleared = false;
+		std::string setup_identity() const override { return std::to_string(revision); }
+		void clear_selections() override { cleared = true; }
+		Parsed<Proposal> prepare_setup(const std::string &, const std::string &, const std::string &) override
+		{
+			return {true, {}, {}};
+		}
+		bool apply(const Proposal &, std::string &) override
+		{
+			CHECK(cleared);
+			++applies;
+			++revision;
+			return true;
+		}
+	};
+	auto call = [](const char *id) {
+		return FakeTransport::call_body(
+			id, kToolSetup, R"({"action":"duplicate_profile","name":"Recording","reason":"Prepare"})");
+	};
+	for (int mode : {0, 1, 2}) {
+		Host h;
+		FakeTransport t;
+		Session s(t, h);
+		t.replies.push_back({200, call("a"), ""});
+		s.send_user_message("Copy");
+		CHECK(s.state() == SessionState::AwaitingApproval);
+		if (mode == 0) {
+			++h.revision;
+			s.approve(1);
+			CHECK(h.applies == 0 && h.cleared && s.state() == SessionState::Idle);
+			CHECK(s.proposals().find(1) && s.proposals().find(1)->state == ProposalState::Expired);
+			const auto notices = s.conversation().display().size();
+			++h.revision;
+			s.sync_setup();
+			CHECK(s.conversation().display().size() == notices);
+			CHECK(!s.conversation().has_pending_calls());
+		} else if (mode == 1) {
+			t.replies.push_back({200, call("stale"), ""});
+			t.replies.push_back({200, FakeTransport::call_body("list", kToolListSetups, "{}"), ""});
+			t.replies.push_back({200, call("fresh"), ""});
+			s.approve(1);
+			CHECK(h.applies == 1 && s.proposals().all().size() == 2);
+			CHECK(s.proposals().find(2) && s.proposals().find(2)->call_id == "fresh");
+		} else {
+			s.reject(1);
+			CHECK(h.applies == 0);
+		}
+	}
+	Host h;
+	FakeTransport t;
+	Session s(t, h);
+	t.async = true;
+	s.send_user_message("Change");
+	auto moderation = t.held;
+	moderation(200, FakeTransport::moderation_body({false}), "");
+	++h.revision;
+	t.held(200, call("late"), "");
+	CHECK(s.proposals().all().empty() && s.state() == SessionState::Idle);
+}
+
+void test_scene_approval()
+{
+	json args = {{"reason", "Prepare"}, {"create_scene", "Preview"}, {"preview", "Preview"},
+		     {"program", nullptr},  {"transition", "Fade"},      {"duration_ms", 453}};
+	CHECK(parse_scene_request(args.dump()).ok);
+	for (auto ms : {kMinTransitionMs - 1, kMaxTransitionMs + 1}) {
+		auto invalid = args;
+		invalid["duration_ms"] = ms;
+		CHECK(!parse_scene_request(invalid.dump()).ok);
+	}
+	struct Host : FakeHost {
+		bool done = false;
+		Parsed<Proposal> prepare_scene(const SceneRequest &) override { return {true, {}, {}}; }
+		bool scene_finished(const Proposal &, std::string &) override { return done; }
+	};
+	for (auto action : {"reject", "clear", "complete", "conflict"}) {
+		FakeTransport t;
+		Host h;
+		Session session(t, h);
+		auto a = args;
+		if (std::string(action) == "conflict")
+			a["program"] = "Other";
+		t.replies.push_back({200, FakeTransport::call_body("scene", kToolScene, a.dump()), ""});
+		session.send_user_message("Prepare preview");
+		CHECK(h.applies == 0);
+		if (std::string(action) == "conflict") {
+			CHECK(session.proposals().all().empty());
+			continue;
+		}
+		CHECK(session.state() == SessionState::AwaitingApproval);
+		if (std::string(action) == "reject") {
+			session.reject(1);
+			session.approve(1);
+			CHECK(h.applies == 0);
+			continue;
+		}
+		session.approve(1);
+		session.approve(1);
+		session.reject(1);
+		session.resume_approval();
+		CHECK(session.state() == SessionState::ObservingScene);
+		CHECK(h.applies == 1);
+		if (std::string(action) == "clear")
+			session.clear();
+		h.done = true;
+		session.resume_approval();
+		CHECK(h.applies == 1);
+		CHECK(session.state() == SessionState::Idle);
+		if (std::string(action) == "clear")
+			CHECK(session.proposals().all().empty());
+		else
+			CHECK(session.proposals().find(1) &&
+			      session.proposals().find(1)->state == ProposalState::Applied);
+	}
+}
+
+void test_batch_identity()
+{
+	BatchAddition filter;
+	filter.parent_ref = "track";
+	const std::map<std::string, std::string> created = {{"track", "created-uuid"}};
+	json approved = {{"parent_uuid", ""}, {"settings", {{"db", -6}}}};
+	auto live = approved;
+	live["parent_uuid"] = "created-uuid";
+	CHECK(check_addition(live, approved, filter, created));
+	live["parent_uuid"] = "other";
+	CHECK(!check_addition(live, approved, filter, created));
+	BatchAddition link;
+	link.audio_ref = "track";
+	link.audio_key = "input";
+	approved = {{"settings", json::object()}};
+	auto &field = approved["inspected"]["properties"]["input"];
+	field = {{"type", "source_choice"}, {"options", json::array()}, {"awaiting_audio", true}};
+	live = approved;
+	live["settings"]["input"] = "Song";
+	auto &input = live["inspected"]["properties"]["input"];
+	input["awaiting_audio"] = false;
+	input["options"].push_back({{"uuid", "created-uuid"}, {"value", "Song"}});
+	CHECK(check_addition(live, approved, link, created));
+	input["options"][0]["uuid"] = "replacement";
+	CHECK(!check_addition(live, approved, link, created));
+	input["options"].clear();
+	CHECK(!check_addition(live, approved, link, created));
+}
+void test_batch_proposal()
+{
+	auto part = [](const char *ref, const char *name) {
+		return json{{"kind", "selected"},    {"selection", ref},
+			    {"name", name},          {"id", ref},
+			    {"source", nullptr},     {"parent_ref", nullptr},
+			    {"settings_json", "{}"}, {"audio_key", nullptr},
+			    {"audio_ref", nullptr},  {"layout", nullptr}};
+	};
+	json valid = {{"scene", "Stage"},
+		      {"reason", "layout"},
+		      {"changes", json::array()},
+		      {"additions", json::array({part("S1", "Sky"), part("S2", "Art")})}};
+	for (auto patch :
+	     {json{{"id", "S1"}}, json{{"parent_ref", "S2"}},
+	      json{{"audio_ref", "Missing"}, {"audio_key", "audio_source"}},
+	      json{{"settings_json", R"({"file":"bypass.png"})"}}, json{{"name", "Sky"}}, json{{"file", "bypass"}}}) {
+		auto bad = valid;
+		bad["additions"][1].update(patch);
+		CHECK(!parse_batch(bad.dump()).ok);
+	}
+	struct Host : FakeHost {
+		Parsed<Proposal> prepare_batch(const BatchRequest &r) override
+		{
+			Parsed<Proposal> p;
+			for (auto &a : r.additions)
+				p.value.items.push_back(
+					{a.request.name, "", a.request.selection, ProposalItemKind::Add});
+			p.ok = true;
+			return p;
+		}
+		Parsed<Proposal> prepare_inspection(const json &) override
+		{
+			Parsed<Proposal> p;
+			p.ok = true;
+			p.value.items.resize(2);
+			return p;
+		}
+		bool inspect(const Proposal &, const std::vector<bool> &choices, json &out) override
+		{
+			out = {{"selected", "S1"}};
+			return choices[0] && !choices[1];
+		}
+	};
+	{
+		FakeTransport t;
+		Host h;
+		Session session(t, h);
+		t.replies.push_back({200, FakeTransport::call_body("inspect", kToolInspect, "{}"), ""});
+		session.send_user_message("Choose types");
+		session.approve(1);
+		CHECK(session.state() == SessionState::AwaitingApproval);
+		session.inspect(1, {true, false});
+		CHECK(session.proposals().find(1)->state == ProposalState::Applied);
+		CHECK(h.applies == 0);
+	}
+	for (bool approve : {false, true}) {
+		FakeTransport transport;
+		Host host;
+		Session session(transport, host);
+		transport.replies.push_back({200, FakeTransport::call_body("batch", kToolBatch, valid.dump()), ""});
+		session.send_user_message("音楽動画の準備");
+		CHECK(session.state() == SessionState::AwaitingApproval);
+		CHECK(session.proposals().all().size() == 1);
+		CHECK(session.proposals().find(1) && session.proposals().find(1)->items.size() == 2);
+		CHECK(host.applies == 0);
+		if (approve)
+			session.approve(1);
+		else
+			session.reject(1);
+		session.approve(1);
+		CHECK(host.applies == (approve ? 1 : 0));
+		CHECK(session.state() == SessionState::Idle);
+	}
+}
+
+void test_selected_privacy()
+{
+	struct SelectedHost : FakeHost {
+		Parsed<Proposal> prepare_add(const AddRequest &request) override
+		{
+			Parsed<Proposal> result;
+			if (request.selection != "S1")
+				return result;
+			result.ok = true;
+			result.value.apply_data = {{"private", R"(C:\privateFixture\canary21.wav)"},
+						   {"file", R"(C:\privateFixture\canary21.png)"},
+						   {"api_key", "sk-proj-TESTfixtureXYZ123456789"}};
+			ProposalItem item{"Asset", "", request.selection, ProposalItemKind::Add};
+			item.record = {{"name", request.name}};
+			result.value.items.push_back(item);
+			return result;
+		}
+		std::string run_read_tool(const std::string &, const std::string &) override
+		{
+			return json{{"file", R"(C:\privateFixture\tone.wav)"}, {"id", "S1"}}.dump();
+		}
+	};
+	FakeTransport transport;
+	SelectedHost host;
+	Session session(transport, host);
+	transport.replies.push_back(
+		{200, FakeTransport::call_body("read", kToolSelectedType, R"({"selection":"S1"})"), ""});
+	transport.replies.push_back(
+		{200,
+		 FakeTransport::call_body(
+			 "add", kToolAddItem,
+			 R"({"kind":"selected","selection":"S1","scene":"Main","name":"Sound","settings_json":"{}"})"),
+		 ""});
+	session.send_user_message("S1");
+	CHECK(session.state() == SessionState::AwaitingApproval);
+	session.approve(1);
+	CHECK(host.applies == 1);
+	for (const auto *bodies : {&transport.requests, &transport.moderation_requests}) {
+		CHECK(!bodies->empty());
+		const auto sent = json(*bodies).dump();
+		CHECK(sent.find("privateFixture") == std::string::npos);
+		CHECK(sent.find("canary21") == std::string::npos);
+		CHECK(sent.find("TESTfixtureXYZ") == std::string::npos);
+	}
+	CHECK(session.conversation()
+		      .build_summary_request(ModelConfig{}, "inst", build_tools_json())
+		      .dump()
+		      .find("privateFixture") == std::string::npos);
+}
+
+void test_initialization()
+{
+	struct Host : FakeHost {
+		bool waiting = true;
+		bool awaiting_initialization(const Proposal &) override { return waiting; }
+	};
+	for (int action = 0; action < 3; ++action) {
+		FakeTransport transport;
+		Host host;
+		Session session(transport, host);
+		transport.replies.push_back(
+			{200, FakeTransport::call_body("c1", kToolChangeSettings, kVolumeArgs), ""});
+		transport.replies.push_back({200, FakeTransport::text_body("OK"), ""});
+		session.send_user_message("提案");
+		session.approve(1);
+		session.resume_approval();
+		CHECK(session.initializing_id() == 1 && host.applies == 0 && transport.requests.size() == 1);
+		if (action == 1)
+			session.reject(1);
+		if (action == 2)
+			session.clear();
+		host.waiting = false;
+		session.resume_approval();
+		session.resume_approval();
+		CHECK(!session.initializing_id() && host.applies == (action == 0 ? 1 : 0));
+	}
+}
 void test_session_approval()
 {
 	FakeTransport transport;
@@ -1311,12 +1840,14 @@ void test_session_moderation()
 		CHECK(session.conversation().display()[0].text == "問題のある発言");
 	}
 	{
-		// 検査に失敗したら何も送らずに止め、次の送信で検査をやり直す
+		// 検査に失敗したら回答の要求を止め、次の送信で検査をやり直す
 		FakeTransport transport;
 		FakeHost host;
 		Session session(transport, host);
 		transport.moderation_replies.push_back({500, json::object(), ""});
 		session.send_user_message("最初");
+		CHECK(transport.moderation_requests.size() == 1);
+		CHECK(transport.moderation_requests.at(0).at("input") == json::array({"最初"}));
 		CHECK(transport.requests.empty());
 		CHECK(session.state() == SessionState::Idle);
 		CHECK(session.conversation().display().back().text == kNoticeModerationFailed);
@@ -1515,14 +2046,22 @@ std::set<std::string> locale_keys(const char *file)
 void test_locale_files()
 {
 	std::map<std::string, std::vector<std::string>> lists;
+	std::map<std::string, std::map<std::string, std::multiset<std::string>>> slots;
 	for (const char *file : {"ja-JP.ini", "en-US.ini"}) {
 		std::ifstream in(std::string(AIA_SOURCE_DIR) + "/data/locale/" + file);
 		CHECK(in.good());
 		std::string line;
 		while (std::getline(in, line)) {
 			const size_t eq = line.find('=');
-			if (eq != std::string::npos)
-				lists[file].push_back(line.substr(0, eq));
+			if (eq != std::string::npos) {
+				auto key = line.substr(0, eq);
+				lists[file].push_back(key);
+				for (auto p = line.find('%', eq); p != std::string::npos; p = line.find('%', p + 1)) {
+					auto end = line.find_first_not_of("0123456789", p + 1);
+					if (end != p + 1)
+						slots[file][key].insert(line.substr(p, end - p));
+				}
+			}
 		}
 		const std::set<std::string> unique(lists[file].begin(), lists[file].end());
 		if (unique.size() != lists[file].size())
@@ -1530,6 +2069,7 @@ void test_locale_files()
 		CHECK(unique.size() == lists[file].size());
 	}
 	CHECK(locale_keys("ja-JP.ini") == locale_keys("en-US.ini"));
+	CHECK(slots["ja-JP.ini"] == slots["en-US.ini"]);
 }
 
 void test_display_names()
@@ -1605,8 +2145,10 @@ void test_display_names()
 	      ApplyTiming::NextStreamStart, ApplyTiming::NextRecordingStart})
 		fake.plugin_keys.insert(apply_timing_notice_key(timing));
 	for (const char *key : {"Proposal.Title", "Proposal.RemoveLine", "Proposal.RemoveFilter",
-				"Proposal.RemoveSource", "Proposal.RemoveIrreversible", "Tool.remove_item"})
+				"Proposal.RemoveSource", "Proposal.RemoveIrreversible"})
 		fake.plugin_keys.insert(key);
+	for (const auto &tool : function_tools())
+		fake.plugin_keys.insert(std::string("Tool.") + tool.name);
 	for (const char *file : {"ja-JP.ini", "en-US.ini"}) {
 		const std::set<std::string> keys = locale_keys(file);
 		for (const auto &key : fake.plugin_keys) {
@@ -1647,7 +2189,17 @@ int main()
 	test_session_read_tool_loop();
 	test_session_empty_or_cut_reply();
 	test_stream_reader();
+	test_action_edges();
+	test_action_target();
+	test_action_permission();
+	test_setup_boundary();
+	test_scene_approval();
+	test_batch_identity();
+	test_batch_proposal();
+	test_selected_privacy();
+	test_initialization();
 	test_session_approval();
+	test_local_restore();
 	test_session_reject_and_failures();
 	test_session_remove();
 	test_session_limits_and_errors();

@@ -11,9 +11,15 @@
 #include <util/text-lookup.h>
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QLabel>
+#include <QInputDialog>
+#include <QMenu>
+#include <QPlainTextEdit>
+#include <QTextEdit>
+#include <QTextDocument>
 #include <QPushButton>
 #include <QStyle>
 #include <QStyleOptionButton>
@@ -114,6 +120,46 @@ private:
 };
 
 struct FakeTools : aia::ToolHost {
+	aia::Parsed<aia::Proposal> prepare_inspection(const json &args) override
+	{
+		aia::Parsed<aia::Proposal> p;
+		p.ok = true;
+		p.value.reason = module_text("Inspect.Reason").toStdString();
+		for (const auto &c : args.at("candidates"))
+			p.value.items.push_back(
+				{module_text("Inspect.Type")
+					 .arg(QString::fromStdString(c.at("type_id").get<std::string>()))
+					 .toStdString(),
+				 "", c.at("purpose").get<std::string>()});
+		return p;
+	}
+	bool inspect(const aia::Proposal &, const std::vector<bool> &c, json &out) override
+	{
+		out = json::object();
+		return c.size() == 2 && c.front();
+	}
+	aia::Parsed<aia::Proposal> prepare_batch(const aia::BatchRequest &r) override
+	{
+		aia::Parsed<aia::Proposal> p;
+		p.ok = true;
+		p.value.reason = module_text("Batch.Warning").toStdString();
+		for (auto &a : r.additions)
+			p.value.items.push_back(
+				{module_text("Proposal.AddSource")
+					 .arg(QString::fromStdString(r.scene), QString::fromStdString(a.request.name),
+					      QString::fromStdString(a.request.selection))
+					 .toStdString(),
+				 "", module_text("Proposal.Selected").toStdString(), aia::ProposalItemKind::Add});
+		return p;
+	}
+	std::vector<std::pair<std::string, std::string>> selectable_types() override
+	{
+		return {{"first", "Test — first"}, {"second", "Test — second"}};
+	}
+	std::string select_local(const std::string &type, const std::string &path) override
+	{
+		return type == "second" && path.empty() ? "S2" : "";
+	}
 	std::string run_read_tool(const std::string &, const std::string &) override
 	{
 		return json({{"streaming", false}, {"recording", false}, {"fps", 60}}).dump();
@@ -123,10 +169,15 @@ struct FakeTools : aia::ToolHost {
 		aia::Parsed<aia::Proposal> result;
 		result.ok = true;
 		aia::ProposalItem item;
-		item.label = "マイクの音声モニタリング";
-		item.before = "モニタリング有効";
-		item.after = "モニターオフ";
-		result.value.items.push_back(item);
+		item.before = module_text("OBS.Basic.AdvAudio.Monitoring.Both").toStdString();
+		item.after = module_text("OBS.Basic.AdvAudio.Monitoring.None").toStdString();
+		for (auto suffix : {"A", "B"}) {
+			auto name = QStringLiteral("<b>Desk</b>%2") + QString(45, 'x') + suffix;
+			item.label = module_text("Proposal.AudioProperty")
+					     .arg(name, module_text("OBS.Basic.AdvAudio.Monitoring"))
+					     .toStdString();
+			result.value.items.push_back(item);
+		}
 		return result;
 	}
 	aia::Parsed<aia::Proposal> prepare_add(const aia::AddRequest &) override { return {}; }
@@ -150,6 +201,15 @@ void wait_ms(int ms)
 int report_clipped(QWidget *root, const QString &scene, FILE *out)
 {
 	int clipped = 0;
+	for (auto *field : root->findChildren<QTextEdit *>("aiaProposalText")) {
+		if (field->isVisible() && (field->document()->size().height() > field->viewport()->height() ||
+					   field->document()->idealWidth() > field->viewport()->width())) {
+			++clipped;
+			std::fprintf(out, "clipped proposal %s %dx%d text %gx%g\n", scene.toUtf8().constData(),
+				     field->viewport()->width(), field->viewport()->height(),
+				     field->document()->idealWidth(), field->document()->size().height());
+		}
+	}
 	for (QLabel *label : root->findChildren<QLabel *>()) {
 		if (!label->isVisibleTo(root) || !label->wordWrap())
 			continue;
@@ -304,6 +364,24 @@ int main(int argc, char **argv)
 	clipped += capture(dock, dir, "1-empty", 200, 700, out);
 
 	// 「?」のボタンで別の窓に出すヘルプ文。候補のボタンは会話の欄に残る
+	auto *selection = dock.findChild<QMenu *>();
+	auto *input = dock.findChild<QPlainTextEdit *>();
+	if (!selection || selection->actions().isEmpty() || !input)
+		++failed;
+	else {
+		QTimer::singleShot(0, [] {
+			auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+			if (dialog) {
+				dialog->setTextValue("Test — second");
+				dialog->accept();
+			}
+		});
+		selection->actions().front()->trigger();
+		if (!input->toPlainText().contains("S2") || !input->toPlainText().contains("second"))
+			++failed;
+		clipped += capture(dock, dir, "1-selection", 300, 700, out);
+		input->clear();
+	}
 	if (!click_button(dock, "?")) {
 		std::fprintf(out, "FAILED: help button not found\n");
 		++failed;
@@ -360,6 +438,62 @@ int main(int argc, char **argv)
 	wait_ms(800);
 	clipped += capture(dock, dir, "4-applied", 300, 700, out);
 
+	{
+		const bool jp = locale == "ja-JP";
+		auto part = [](const char *ref, const char *name) {
+			return json{{"kind", "selected"},    {"selection", ref},
+				    {"name", name},          {"id", ref},
+				    {"source", nullptr},     {"parent_ref", nullptr},
+				    {"settings_json", "{}"}, {"audio_key", nullptr},
+				    {"audio_ref", nullptr},  {"layout", nullptr}};
+		};
+		json args = {{"scene", jp ? "演奏" : "Stage"},
+			     {"reason", "layout"},
+			     {"changes", json::array()},
+			     {"additions", json::array({part("S1", jp ? "夜空" : "Sky"),
+							part("S1", jp ? "アクセント" : "Accent")})}};
+		args["additions"][1]["id"] = "second";
+		json request = {
+			{"candidates",
+			 json::array({json{{"type_id", "Simple Gradient Stripes"},
+					   {"purpose", jp ? "動く背景" : "Animated background"}},
+				      json{{"type_id", "Audio Ambigeometry"},
+					   {"purpose", jp ? "音に合わせて動く図形" : "Shapes that react to audio"}}})}};
+		std::deque<json> script;
+		script.push_back(response(json::array({{{"type", "function_call"},
+							{"call_id", "select"},
+							{"name", "request_inspection"},
+							{"arguments", request.dump()}}}),
+					  3000));
+		script.push_back(response(json::array({{{"type", "function_call"},
+							{"call_id", "layout"},
+							{"name", "propose_batch"},
+							{"arguments", args.dump()}}}),
+					  3000));
+		aia::Dock batch(tools, locale, std::make_unique<ScriptedTransport>(script));
+		batch.resize(300, 700);
+		batch.show();
+		auto *entry = batch.findChild<QPlainTextEdit *>();
+		if (entry)
+			entry->setPlainText(jp ? "選んだ素材で音楽動画を作りたい"
+					       : "Suggest a layout for a music video.");
+		if (!entry || !click_button(batch, module_text("Dock.Send")))
+			++failed;
+		wait_ms(500);
+		auto boxes = batch.findChildren<QCheckBox *>();
+		if (boxes.size() != 2)
+			++failed;
+		else
+			boxes.last()->click();
+		clipped += capture(batch, dir, "5-inspect", 300, 700, out);
+		if (!click_button(batch, module_text("Inspect.Allow")))
+			++failed;
+		wait_ms(500);
+		clipped += capture(batch, dir, "6-batch", 300, 700, out);
+		if (!click_button(batch, module_text("Proposal.Reject")))
+			++failed;
+		wait_ms(200);
+	}
 	std::fprintf(out, "clipped=%d failed=%d\n", clipped, failed);
 	text_lookup_destroy(g_lookup);
 	return clipped == 0 && failed == 0 ? 0 : 1;

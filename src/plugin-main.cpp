@@ -27,6 +27,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <QMainWindow>
 #include <QPointer>
+#include <QTimer>
 
 #include <curl/curl.h>
 
@@ -40,6 +41,7 @@ namespace {
 constexpr const char *kDockId = "ai-assistant-for-obs-dock";
 
 QPointer<aia::Dock> g_dock;
+QPointer<QTimer> g_actions;
 // ドックより長く生きるよう、モジュールの寿命で持つ
 aia::ObsToolHost g_tool_host;
 
@@ -83,8 +85,17 @@ void register_dock()
 
 void on_frontend_event(enum obs_frontend_event event, void *)
 {
-	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING)
+	g_tool_host.action_event(event);
+	if (g_tool_host.setup_event(event) && g_dock)
+		g_dock->setup_changed();
+	if (event == OBS_FRONTEND_EVENT_EXIT && g_actions)
+		g_actions->stop();
+	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING) {
 		register_dock();
+		g_actions = new QTimer(static_cast<QMainWindow *>(obs_frontend_get_main_window()));
+		QObject::connect(g_actions, &QTimer::timeout, [] { g_tool_host.tick_actions(); });
+		g_actions->start(100);
+	}
 }
 
 } // namespace
@@ -103,6 +114,7 @@ void obs_module_unload(void)
 {
 	obs_frontend_remove_event_callback(on_frontend_event, nullptr);
 	// ドックは OBS が破棄する
+	delete g_actions.data();
 	g_dock = nullptr;
 	aia::stop_cpu_usage_monitor();
 	curl_global_cleanup();

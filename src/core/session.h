@@ -3,6 +3,8 @@
 #include "conversation.h"
 #include "proposals.h"
 #include "responses.h"
+#include "scene-request.h"
+#include "action.h"
 
 #include <nlohmann/json.hpp>
 
@@ -40,11 +42,44 @@ public:
 class ToolHost {
 public:
 	virtual ~ToolHost() = default;
+	// ドックからだけ渡す。AIの関数から素材のパスや選択対象を登録できない。
+	virtual std::vector<std::pair<std::string, std::string>> selectable_types() { return {}; }
+	virtual std::string select_local(const std::string &, const std::string &) { return {}; }
+	virtual void clear_selections() {}
 	// 取得の道具を実行し、AI に送る文字列を返す
 	virtual std::string run_read_tool(const std::string &name, const std::string &arguments) = 0;
 	virtual Parsed<Proposal> prepare_change(const ChangeRequest &request) = 0;
+	virtual std::string setup_identity() const { return {}; }
+	virtual Parsed<Proposal> prepare_setup(const std::string &, const std::string &, const std::string &)
+	{
+		return {false, {}, "Setup unavailable"};
+	}
+	virtual Parsed<Proposal> prepare_action(const Action &) { return {false, {}, "Actions unavailable"}; }
+	virtual unsigned long long action_revision() const { return 0; }
+	virtual std::vector<ActionRow> action_rows() const { return {}; }
+	virtual bool arm_action(const Proposal &, Approval, std::string &) { return false; }
+	virtual void edit_action(unsigned long long, ActionEdit) {}
+	virtual void stop_action(unsigned long long) {}
+	virtual Parsed<Proposal> prepare_scene(const SceneRequest &)
+	{
+		return {false, {}, "Scene operations unavailable"};
+	}
+	// After dispatch, poll without issuing another write. False means still running.
+	virtual bool scene_finished(const Proposal &, std::string &error)
+	{
+		error = "Scene verification unavailable";
+		return true;
+	}
+	virtual Parsed<Proposal> prepare_batch(const BatchRequest &) { return {false, {}, "Batch unavailable"}; }
+	virtual Parsed<Proposal> prepare_inspection(const nlohmann::json &)
+	{
+		return {false, {}, "Inspection unavailable"};
+	}
+	virtual bool inspect(const Proposal &, const std::vector<bool> &, nlohmann::json &) { return false; }
 	virtual Parsed<Proposal> prepare_add(const AddRequest &request) = 0;
 	virtual Parsed<Proposal> prepare_remove(const RemoveRequest &request) = 0;
+	// 承認後に必要な初期化を開始する。待機中は適用せず、取り消しを受け付ける。
+	virtual bool awaiting_initialization(const Proposal &) { return false; }
 	virtual bool apply(const Proposal &proposal, std::string &error) = 0;
 };
 
@@ -54,6 +89,8 @@ enum class SessionState {
 	Waiting,
 	// 操作の提案への利用者の判断を待っている
 	AwaitingApproval,
+	ObservingScene,
+	SwitchingSetup,
 	// 要点を引き継ぐための応答を待っている
 	CarryingOver,
 };
@@ -77,9 +114,9 @@ inline constexpr const char *kNoticeLengthNear = "Notice.LengthNear";
 inline constexpr const char *kNoticeLengthLimit = "Notice.LengthLimit";
 inline constexpr const char *kNoticeApplyFailed = "Error.ApplyFailed";
 inline constexpr const char *kNoticeCancelled = "Notice.Cancelled";
-// 送る前の検査で問題ありとされ、その内容を送らなかった
+// 検査で指摘された内容を回答用のデータから除外した
 inline constexpr const char *kNoticeWithheld = "Notice.Withheld";
-// 送る前の検査ができなかったため、何も送らなかった
+// 検査結果を取得できず、次の回答や要約の要求を中止した
 inline constexpr const char *kNoticeModerationFailed = "Error.ModerationFailed";
 
 // 1 回の発話から続けて送る要求の上限。道具の呼び出しが止まらない場合に費用が膨らむのを防ぐ
@@ -91,7 +128,11 @@ public:
 	Session(Transport &transport, ToolHost &host, ModelConfig config = ModelConfig{});
 
 	void send_user_message(const std::string &text);
-	void approve(int proposal_id);
+	void approve(int proposal_id, Approval approval = Approval::Ask);
+	void inspect(int proposal_id, const std::vector<bool> &choices);
+	void resume_approval();
+	bool sync_setup();
+	int initializing_id() const { return initializing_id_; }
 	void reject(int proposal_id);
 	// 要点を引き継いで新しい会話を始める。会話の長さが約 50 % に達してから使える
 	void carry_over();
@@ -118,7 +159,7 @@ public:
 private:
 	void start_request();
 	// まだ検査していない利用者の発言と道具の結果を検査し、問題ありとされた内容を差し替えてから next を呼ぶ。
-	// 検査できなければ何も送らずに止める
+	// 検査の失敗時に next を呼ばず、未検査の項目を再試行のために残す
 	void check_then(std::function<void()> next);
 	void handle_response(long http_status, const nlohmann::json &body, const std::string &transport_error);
 	void handle_summary(long http_status, const nlohmann::json &body, const std::string &transport_error);
@@ -137,7 +178,11 @@ private:
 	Conversation conversation_;
 	ProposalBook proposals_;
 	SessionState state_ = SessionState::Idle;
+	std::string setup_identity_;
+	bool needs_read_ = false;
 	int steps_ = 0;
+	int observing_id_ = 0;
+	int initializing_id_ = 0;
 	// 世代の番号。消去や中止の後に届いた古い応答を捨てる
 	int generation_ = 0;
 	std::function<void()> on_changed_;
