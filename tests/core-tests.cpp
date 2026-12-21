@@ -1294,6 +1294,8 @@ void test_setup_boundary()
 		{
 			CHECK(cleared);
 			++applies;
+			if (!apply_ok)
+				return false;
 			++revision;
 			return true;
 		}
@@ -1302,9 +1304,11 @@ void test_setup_boundary()
 		return FakeTransport::call_body(
 			id, kToolSetup, R"({"action":"duplicate_profile","name":"Recording","reason":"Prepare"})");
 	};
-	for (const auto *action : {"switch_profile", "duplicate_profile", "switch_collection"}) {
+	auto check_setup = [&](const char *action, ProfileAudio audio, bool apply_ok, const char *status,
+			       const char *expected_audio) {
 		Host host;
-		host.audio = ProfileAudio::RestartRequired;
+		host.audio = audio;
+		host.apply_ok = apply_ok;
 		FakeTransport transport;
 		Session session(transport, host);
 		const json args = {{"action", action}, {"name", "Recording"}, {"reason", "Prepare"}};
@@ -1314,14 +1318,19 @@ void test_setup_boundary()
 		transport.replies.push_back({200, call("fresh"), ""});
 		session.approve(1);
 		const auto result = json::parse(session.proposals().tool_output(1));
-		if (args["action"] == "switch_collection") {
-			CHECK(result.at("status") == "applied");
+		CHECK(host.applies == 1);
+		CHECK(result.at("status") == status);
+		if (expected_audio)
+			CHECK(result.at("audio_settings") == expected_audio);
+		else
 			CHECK(!result.contains("audio_settings"));
-		} else {
-			CHECK(result.at("status") == "profile_selected");
-			CHECK(result.at("audio_settings") == "restart_required");
-		}
+	};
+	for (const auto *action : {"switch_profile", "duplicate_profile"}) {
+		check_setup(action, ProfileAudio::RestartRequired, true, "profile_selected", "restart_required");
+		check_setup(action, ProfileAudio::Current, true, "profile_selected", "current");
+		check_setup(action, ProfileAudio::RestartRequired, false, "failed", nullptr);
 	}
+	check_setup("switch_collection", ProfileAudio::RestartRequired, true, "applied", nullptr);
 	for (int mode : {0, 1, 2}) {
 		Host h;
 		FakeTransport t;
