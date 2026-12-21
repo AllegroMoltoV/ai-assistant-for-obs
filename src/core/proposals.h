@@ -38,7 +38,7 @@ ChangeDecision decide_change(const Change &change, const OutputActivity &activit
 bool changes_audio_immediately(ChangeTarget target);
 bool changes_audio_immediately(AddKind kind);
 
-enum class ProposalState { Pending, Applied, Rejected, Failed };
+enum class ProposalState { Pending, Applied, Rejected, Failed, Expired };
 
 enum class ProposalItemKind { Change, Add, Remove };
 
@@ -52,8 +52,7 @@ struct ProposalItem {
 	std::string after;
 	ProposalItemKind kind = ProposalItemKind::Change;
 	ApplyTiming timing = ApplyTiming::Immediate;
-	// 適用の結果としてモデルに返す、道具の引数の形の値。変更では変える前と後の値を value_json の形で持ち、
-	// 利用者に元に戻してと頼まれたとき、モデルが元の値に戻す提案を組み立てられるようにする
+	// 結果に添える操作対象の情報。復元用の値は apply_data だけに保持する。
 	nlohmann::json record = nlohmann::json::object();
 };
 
@@ -85,14 +84,21 @@ public:
 	const std::vector<Proposal> &all() const { return proposals_; }
 
 	// Pending の提案だけを、適用・拒否・失敗に進められる
-	bool mark_applied(int id);
+	bool mark_applied(int id, const std::vector<bool> &choices = {});
 	bool mark_rejected(int id);
+	void expire(int id);
 	bool mark_failed(int id, const std::string &error);
 
-	// 操作の道具の結果としてモデルに返す JSON の文字列。実行の記録として、提案ごとの項目、
-	// 変える前と後の値 (表示用の名前と生の値)、反映の時期、状態を含める
+	// 提案番号、対象、状態、反映時期を含む送信用の記録。
 	std::string tool_output(int id) const;
 
+	// Keep display history without retaining authority to restore a previous setup.
+	void discard_restore_data()
+	{
+		for (auto &p : proposals_)
+			if (p.state != ProposalState::Pending)
+				p.apply_data = nullptr;
+	}
 	void clear() { proposals_.clear(); }
 
 private:

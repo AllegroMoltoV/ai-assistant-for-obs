@@ -1,15 +1,24 @@
 #include "dock.h"
 
 #include "api-key-store.h"
+#include "core/tool-definitions.h"
 #include "settings-dialog.h"
 
 #include <obs-module.h>
 
 #include <QApplication>
 #include <QClipboard>
+#include <QCheckBox>
+#include <QButtonGroup>
+#include <QRadioButton>
+#include <QMessageBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFrame>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QInputDialog>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -18,6 +27,8 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
+#include <QTextEdit>
+#include <QTextDocument>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -45,6 +56,26 @@ constexpr int kDockMinimumWidth = 300;
 constexpr const char *kChipKeys[] = {"Chip.NoVideo", "Chip.NoGameAudio", "Chip.NoMic", "Chip.Echo",
 				     "Chip.Stutter", "Chip.Dropped",     "Chip.Noise"};
 
+class PeriodLabel final : public QLabel {
+	QRadioButton *choice_;
+
+public:
+	PeriodLabel(const QString &caption, QRadioButton *choice, QWidget *parent) : QLabel(parent), choice_(choice)
+	{
+		setTextFormat(Qt::PlainText);
+		setWordWrap(true);
+		setText(caption);
+		setBuddy(choice);
+	}
+	void mousePressEvent(QMouseEvent *event) override
+	{
+		if (event->button() == Qt::LeftButton)
+			choice_->click();
+		else
+			QLabel::mousePressEvent(event);
+	}
+};
+
 QLabel *wrapped_label(const QString &value, QWidget *parent)
 {
 	auto *label = new QLabel(value, parent);
@@ -52,6 +83,41 @@ QLabel *wrapped_label(const QString &value, QWidget *parent)
 	label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
 	return label;
 }
+
+// 長い名前も省略せず、コピーする文字列に改行を加えずに折り返す。
+class ProposalText final : public QTextEdit {
+public:
+	ProposalText(const QString &value, QWidget *parent) : QTextEdit(parent)
+	{
+		setObjectName("aiaProposalText");
+		setStyleSheet(
+			"QTextEdit#aiaProposalText { border: 0; padding: 0; margin: 0; background: transparent; }");
+		setReadOnly(true);
+		setFrameShape(QFrame::NoFrame);
+		setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+		setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+		viewport()->setAutoFillBackground(false);
+		document()->setDocumentMargin(0);
+		setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+		setPlainText(value);
+		QSizePolicy policy(QSizePolicy::Preferred, QSizePolicy::Minimum);
+		policy.setHeightForWidth(true);
+		setSizePolicy(policy);
+	}
+	QSize minimumSizeHint() const override { return {0, fontMetrics().height()}; }
+	QSize sizeHint() const override { return minimumSizeHint(); }
+	int heightForWidth(int width) const override
+	{
+		QTextDocument doc;
+		doc.setDefaultFont(font());
+		doc.setDocumentMargin(0);
+		doc.setDefaultTextOption(document()->defaultTextOption());
+		doc.setPlainText(toPlainText());
+		const auto margins = contentsMargins();
+		doc.setTextWidth(std::max(1, width - margins.left() - margins.right()));
+		return qCeil(doc.size().height()) + margins.top() + margins.bottom();
+	}
+};
 
 QFrame *card(QWidget *parent, const char *object_name)
 {
@@ -70,6 +136,8 @@ QString proposal_state_text(ProposalState state)
 		return text("Proposal.Applied");
 	case ProposalState::Rejected:
 		return text("Proposal.Rejected");
+	case ProposalState::Expired:
+		return text("Setup.Expired");
 	case ProposalState::Failed:
 		return text("Proposal.Failed");
 	}
@@ -89,14 +157,15 @@ Dock::Dock(ToolHost &host, const std::string &locale, std::unique_ptr<Transport>
 	// alternate-base と base は多くのテーマでほぼ同じ色のため、利用者の発言には強調色を薄く重ねる
 	QColor user_tint = palette().color(QPalette::Highlight);
 	user_tint.setAlpha(70);
-	setStyleSheet(QString("QFrame#aiaUser { background: rgba(%1, %2, %3, %4); border-radius: 6px; }")
-			      .arg(user_tint.red())
-			      .arg(user_tint.green())
-			      .arg(user_tint.blue())
-			      .arg(user_tint.alpha()) +
-		      "QFrame#aiaAssistant { background: palette(base); border-radius: 6px; }"
-		      "QFrame#aiaProposal { border: 2px solid palette(highlight); border-radius: 6px; }"
-		      "QFrame#aiaSummary { border: 1px dashed palette(mid); border-radius: 6px; }");
+	setStyleSheet(
+		QString("QFrame#aiaUser { background: rgba(%1, %2, %3, %4); border-radius: 6px; }")
+			.arg(user_tint.red())
+			.arg(user_tint.green())
+			.arg(user_tint.blue())
+			.arg(user_tint.alpha()) +
+		"QFrame#aiaAssistant { background: palette(base); border-radius: 6px; }"
+		"QFrame#aiaProposal, QFrame#aiaBatchPending { border: 2px solid palette(highlight); border-radius: 6px; }"
+		"QFrame#aiaSummary { border: 1px dashed palette(mid); border-radius: 6px; }");
 
 	scroll_ = new QScrollArea(this);
 	scroll_->setWidgetResizable(true);
@@ -106,10 +175,16 @@ Dock::Dock(ToolHost &host, const std::string &locale, std::unique_ptr<Transport>
 	history_ = new QWidget(scroll_);
 	history_layout_ = new QVBoxLayout(history_);
 	scroll_->setWidget(history_);
-	// 新しい部品の配置が決まり、スクロールの範囲が広がった時点で末尾へ送る
+	// 一括提案では再生の説明を先頭に置き、収まる範囲で承認ボタンも見せる。
 	connect(scroll_->verticalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int max) {
-		if (scroll_to_end_)
+		auto *batch = history_->findChild<QFrame *>("aiaBatchPending");
+		if (batch) {
+			QTimer::singleShot(0, batch, [this, batch] {
+				scroll_->verticalScrollBar()->setValue(batch->mapTo(history_, QPoint()).y());
+			});
+		} else if (scroll_to_end_) {
 			scroll_->verticalScrollBar()->setValue(max);
+		}
 	});
 
 	status_label_ = new QLabel(this);
@@ -149,7 +224,50 @@ Dock::Dock(ToolHost &host, const std::string &locale, std::unique_ptr<Transport>
 	auto *input_row = new QHBoxLayout();
 	input_row->addWidget(input_, 1);
 	input_row->addWidget(gauge_);
-	input_row->addWidget(send_button_, 0, Qt::AlignBottom);
+	auto *choose = new QPushButton("+", this);
+	choose->setToolTip(text("Dock.Select"));
+	choose->setAccessibleName(text("Dock.Select"));
+	auto *menu = new QMenu(choose);
+	choose->setMenu(menu);
+	auto attach = [this, &host](const std::string &type, const QString &label, const QString &path) {
+		if (session_->state() != SessionState::Idle)
+			return;
+		const auto ref = host.select_local(type, path.toStdString());
+		if (ref.empty()) {
+			show_transient(text("Error.Selection"));
+			return;
+		}
+		input_->appendPlainText(text("Dock.Selected").arg(label, utf8(ref)));
+		input_->setFocus();
+	};
+	menu->addAction(text("Dock.SelectType"), this, [this, &host, attach] {
+		const auto choices = host.selectable_types();
+		QStringList labels;
+		for (const auto &entry : choices)
+			labels << utf8(entry.second);
+		if (labels.isEmpty()) {
+			show_transient(text("Error.Selection"));
+			return;
+		}
+		bool ok = false;
+		const auto label = QInputDialog::getItem(this, text("Dock.SelectType"), text("Dock.TypeNotice"), labels,
+							 0, false, &ok);
+		if (ok && labels.contains(label))
+			attach(choices.at(labels.indexOf(label)).first, label, {});
+	});
+	for (bool png : {true, false}) {
+		const auto label = text(png ? "Dock.Image" : "Dock.Audio");
+		menu->addAction(label, this, [this, png, label, attach] {
+			const auto file =
+				QFileDialog::getOpenFileName(this, label, {}, png ? "PNG (*.png)" : "WAV (*.wav)");
+			if (!file.isEmpty())
+				attach(png ? "image_source" : "ffmpeg_source", label, file);
+		});
+	}
+	auto *actions = new QVBoxLayout();
+	actions->addWidget(choose);
+	actions->addWidget(send_button_);
+	input_row->addLayout(actions);
 
 	// 応答の誤りの可能性と、AI に送るデータの範囲を入力欄の近くに示す。本文と同じ色と大きさで読めるようにする
 	auto *disclaimer = wrapped_label(text("Dock.Disclaimer"), this);
@@ -172,6 +290,90 @@ Dock::Dock(ToolHost &host, const std::string &locale, std::unique_ptr<Transport>
 
 	auto *layout = new QVBoxLayout(this);
 	layout->addWidget(scroll_, 1);
+	auto *notice = new ProposalText({}, this);
+	notice->hide();
+	layout->addWidget(notice);
+	auto *actionPanel = new QScrollArea(this);
+	actionPanel->setWidgetResizable(true);
+	actionPanel->setMaximumHeight(225);
+	actionPanel->hide();
+	layout->addWidget(actionPanel);
+	auto *refresh = new QTimer(this);
+	connect(refresh, &QTimer::timeout, this, [this, actionPanel, notice, &host, revision = 0ULL]() mutable {
+		if (revision == host.action_revision())
+			return;
+		revision = host.action_revision();
+		int position = actionPanel->verticalScrollBar()->value();
+		if (auto *previous = actionPanel->takeWidget())
+			previous->deleteLater();
+		auto *panel = new QWidget;
+		auto *rows = new QVBoxLayout(panel);
+		rows->addWidget(new QLabel(text("Action.Title"), panel));
+		QStringList alerts;
+		auto records = host.action_rows();
+		for (auto &row : records) {
+			if (!row.notice.empty())
+				alerts << utf8(row.notice);
+			auto *label = new ProposalText(utf8(row.description + "\n" + row.status), panel);
+			rows->addWidget(label);
+			auto *controls = new QHBoxLayout;
+			rows->addLayout(controls);
+			if (row.active) {
+				auto *stop = new QPushButton(text("Action.Stop"), panel);
+				stop->setAccessibleDescription(utf8(row.description));
+				connect(stop, &QPushButton::clicked, panel,
+					[&host, id = row.id] { host.stop_action(id); });
+				controls->addWidget(stop);
+			}
+			if (row.approval != Approval::Once) {
+				auto *manage = new QPushButton(text("Action.Manage"), panel);
+				auto *options = new QMenu(manage);
+				auto add = [&](const char *key, ActionEdit edit) {
+					auto *item = options->addAction(text(key));
+					connect(item, &QAction::triggered, actionPanel,
+						[&host, id = row.id, edit, actionPanel, name = utf8(row.description)] {
+							if (edit == ActionEdit::Delete) {
+								QMessageBox confirm(
+									QMessageBox::Question, text("Action.Delete"),
+									text("Action.Confirm") + "\n" + name,
+									QMessageBox::Yes | QMessageBox::Cancel,
+									actionPanel);
+								confirm.setTextFormat(Qt::PlainText);
+								confirm.setDefaultButton(QMessageBox::Cancel);
+								if (confirm.exec() != QMessageBox::Yes)
+									return;
+							}
+							host.edit_action(id, edit);
+						});
+				};
+				if (!row.damaged) {
+					if (!row.active)
+						add("Action.Approve", ActionEdit::Approve);
+					if (row.approval == Approval::Always)
+						add("Action.Revoke", ActionEdit::Revoke);
+					if (!row.disabled)
+						add("Action.Disable", ActionEdit::Disable);
+				}
+				add("Action.Delete", ActionEdit::Delete);
+				manage->setMenu(options);
+				rows->addWidget(manage);
+			}
+			if (!row.history.empty()) {
+				auto *history = new QPushButton(text("Action.History"), panel);
+				auto *menu = new QMenu(history);
+				for (auto i = row.history.rbegin(); i != row.history.rend(); ++i)
+					menu->addAction(utf8(*i))->setEnabled(false);
+				history->setMenu(menu);
+				rows->addWidget(history);
+			}
+		}
+		notice->setPlainText(alerts.join("\n"));
+		notice->setVisible(!alerts.empty());
+		actionPanel->setWidget(panel);
+		actionPanel->setVisible(!records.empty());
+		actionPanel->verticalScrollBar()->setValue(position);
+	});
+	refresh->start(100);
 	layout->addLayout(status_row);
 	layout->addWidget(limit_label_);
 	layout->addWidget(carry_over_button_);
@@ -182,9 +384,27 @@ Dock::Dock(ToolHost &host, const std::string &locale, std::unique_ptr<Transport>
 
 	// AI の回答を、利用者が OBS で選んだ表示言語に合わせる
 	session_->set_locale(locale);
-	session_->set_on_changed([this] { rebuild(); });
+	auto *initialization = new QTimer(this);
+	// 表示更新の間隔。実行許可は経過時間に依存しない。
+	initialization->setInterval(100);
+	connect(initialization, &QTimer::timeout, this, [this] { session_->resume_approval(); });
+	session_->set_on_changed([this, initialization, choose, clear_button] {
+		clear_button->setEnabled(session_->state() != SessionState::SwitchingSetup);
+		choose->setEnabled(session_->state() == SessionState::Idle);
+		if (session_->initializing_id() || session_->state() == SessionState::ObservingScene)
+			initialization->start();
+		else
+			initialization->stop();
+		rebuild();
+	});
 	session_->set_on_streaming([this] { update_streaming(); });
 	rebuild();
+}
+
+void Dock::setup_changed()
+{
+	// OBS publishes events while replacing the active configuration.
+	QTimer::singleShot(0, this, [this] { session_->sync_setup(); });
 }
 
 Dock::~Dock()
@@ -252,7 +472,7 @@ void Dock::submit()
 
 void Dock::send_text(const QString &value)
 {
-	if (session_->state() != SessionState::Idle)
+	if (session_->state() != SessionState::Idle || !session_->sync_setup())
 		return;
 	if (!api_key_saved()) {
 		show_transient(text("Error.NoApiKey"));
@@ -266,8 +486,11 @@ void Dock::send_text(const QString &value)
 void Dock::rebuild()
 {
 	while (QLayoutItem *item = history_layout_->takeAt(0)) {
-		if (QWidget *widget = item->widget())
+		if (QWidget *widget = item->widget()) {
+			if (widget->objectName() == "aiaBatchPending")
+				widget->setObjectName("aiaProposal");
 			widget->deleteLater();
+		}
 		delete item;
 	}
 	stream_label_ = nullptr;
@@ -295,8 +518,16 @@ void Dock::rebuild()
 	} else {
 		busy_timer_->stop();
 		busy_text_.clear();
-		if (state == SessionState::AwaitingApproval)
-			status_label_->setText(text("Dock.AwaitingApproval"));
+		if (state == SessionState::SwitchingSetup)
+			status_label_->setText(text("Setup.Switching"));
+		else if (state == SessionState::ObservingScene)
+			status_label_->setText(text("Scene.Checking"));
+		else if (state == SessionState::AwaitingApproval)
+			status_label_->setText(
+				text(!session_->proposals().all().empty() &&
+						     session_->proposals().all().back().tool == kToolInspect
+					     ? "Inspect.Pending"
+					     : "Dock.AwaitingApproval"));
 		else
 			status_label_->clear();
 	}
@@ -312,15 +543,15 @@ void Dock::rebuild()
 	input_->setEnabled(!at_limit);
 	send_button_->setEnabled(state == SessionState::Idle && !at_limit);
 
-	// 新しい内容が見えるよう、配置が決まってスクロールの範囲が広がった時点で末尾へ送る (rangeChanged)。
-	// 範囲が変わらない作り直しにも備え、イベントの処理の後にも一度送る。
-	// 空の会話では、ヘルプ文が最初に目に入るよう先頭を見せる
+	// スクロール範囲が変わらない再描画でも提案の先頭または会話の末尾へ移動する。
 	const bool to_end = !entries.empty();
 	scroll_to_end_ = to_end;
 	QTimer::singleShot(0, this, [this, to_end] {
 		update_minimum_width();
 		QScrollBar *bar = scroll_->verticalScrollBar();
-		bar->setValue(to_end ? bar->maximum() : bar->minimum());
+		auto *batch = history_->findChild<QFrame *>("aiaBatchPending");
+		bar->setValue(batch ? batch->mapTo(history_, QPoint()).y()
+				    : (to_end ? bar->maximum() : bar->minimum()));
 		QTimer::singleShot(200, this, [this] { scroll_to_end_ = false; });
 	});
 }
@@ -449,7 +680,10 @@ QWidget *Dock::build_tool_result(const DisplayEntry &entry)
 	// 道具の内部の名前ではなく、data/locale の Tool.<名前> の表示名を見せる
 	const std::string tool_key = "Tool." + entry.tool_name;
 	auto *caption = wrapped_label(QStringLiteral("<a href=\"toggle\">%1</a>")
-					      .arg(text("Dock.SentData").arg(text(tool_key.c_str())).toHtmlEscaped()),
+					      .arg((entry.tool_name == "expired"
+							    ? text("Setup.Result")
+							    : text("Dock.SentData").arg(text(tool_key.c_str())))
+							   .toHtmlEscaped()),
 				      box);
 	caption->setTextFormat(Qt::RichText);
 	connect(caption, &QLabel::linkActivated, toggle, [toggle] { toggle->toggle(); });
@@ -478,12 +712,17 @@ QWidget *Dock::build_proposal(int proposal_id)
 		return frame;
 
 	// 提案は AI アシスタントの発言の一部として、話し手の見出しと同じ形で見せる
-	auto *title = new QLabel(text("Proposal.Title"), frame);
+	const bool action = proposal->tool == kToolAction;
+	auto *title = new QLabel(text(action ? "Action.Title" : "Proposal.Title"), frame);
 	title->setStyleSheet("font-weight: bold;");
 	layout->addWidget(title);
 	if (!proposal->reason.empty())
-		layout->addWidget(wrapped_label(utf8(proposal->reason), frame));
+		layout->addWidget(new ProposalText(utf8(proposal->reason), frame));
 	const bool pending = proposal->state == ProposalState::Pending;
+	const bool inspection = proposal->tool == kToolInspect;
+	std::vector<QCheckBox *> choices;
+	if (pending && (proposal->tool == kToolBatch || proposal->tool == kToolScene || inspection))
+		frame->setObjectName("aiaBatchPending");
 	// モデルの指示文に頼らず、配信中・録画中の音声の変更では必ず注意を出す
 	if (proposal->live_audio && pending) {
 		auto *warning = wrapped_label(text("Proposal.LiveAudio"), frame);
@@ -494,6 +733,20 @@ QWidget *Dock::build_proposal(int proposal_id)
 	// 変える前と後の値の差分を見せる。追加なら追加する内容を、削除なら削除するものの名前と種類を見せる
 	bool removes = false;
 	for (const auto &item : proposal->items) {
+		if (inspection) {
+			if (!item.record.value("included", true))
+				continue;
+			auto *row = new QHBoxLayout();
+			auto *check = new QCheckBox(frame);
+			check->setAccessibleName(utf8(item.label));
+			check->setChecked(true);
+			check->setVisible(pending);
+			choices.push_back(check);
+			row->addWidget(check);
+			row->addWidget(new ProposalText(utf8(item.label + "\n" + item.after), frame), 1);
+			layout->addLayout(row);
+			continue;
+		}
 		QString line;
 		switch (item.kind) {
 		case ProposalItemKind::Change:
@@ -507,9 +760,7 @@ QWidget *Dock::build_proposal(int proposal_id)
 			removes = true;
 			break;
 		}
-		auto *label = wrapped_label(line, frame);
-		label->setTextFormat(Qt::PlainText);
-		layout->addWidget(label);
+		layout->addWidget(new ProposalText(line, frame));
 	}
 	if (removes && pending) {
 		auto *warning = wrapped_label(text("Proposal.RemoveIrreversible"), frame);
@@ -522,19 +773,70 @@ QWidget *Dock::build_proposal(int proposal_id)
 			layout->addWidget(wrapped_label(text(apply_timing_notice_key(timing)), frame));
 	}
 
-	QString state = proposal_state_text(proposal->state);
+	const bool initializing = session_->initializing_id() == proposal_id;
+	QString state = initializing ? text("Proposal.Initializing") : proposal_state_text(proposal->state);
+	if (pending && session_->state() == SessionState::SwitchingSetup)
+		state.clear();
+	if (pending && session_->state() == SessionState::ObservingScene)
+		state.clear();
+	if (inspection && pending)
+		state.clear();
+	if (action && proposal->state == ProposalState::Applied)
+		state = text("Action.Armed");
+	if (inspection && proposal->state == ProposalState::Applied)
+		state = text("Inspect.Done");
 	if (proposal->state == ProposalState::Failed && !proposal->error.empty())
 		state += QStringLiteral(": ") + utf8(proposal->error);
-	layout->addWidget(new QLabel(state, frame));
+	if (!state.isEmpty())
+		layout->addWidget(new ProposalText(state, frame));
 
 	auto *buttons = new QHBoxLayout();
 	buttons->addStretch(1);
 	const SessionState session_state = session_->state();
 	if (pending && session_state == SessionState::AwaitingApproval) {
-		auto *reject = new QPushButton(text("Proposal.Reject"), frame);
-		auto *approve = new QPushButton(text("Proposal.Approve"), frame);
+		QButtonGroup *period = nullptr;
+		if (action) {
+			period = new QButtonGroup(frame);
+			layout->addWidget(wrapped_label(text("Action.Duration"), frame));
+			bool live = proposal->apply_data.at("live").get<bool>();
+			auto option = [&](Approval mode, const char *key, bool enabled = true) {
+				auto *line = new QHBoxLayout;
+				auto *button = new QRadioButton(frame);
+				button->setAccessibleName(text(key));
+				button->setEnabled(enabled);
+				period->addButton(button, static_cast<int>(mode));
+				button->setChecked(mode == Approval::Ask);
+				line->addWidget(button, 0, Qt::AlignTop);
+				auto *caption = new PeriodLabel(text(key), button, frame);
+				caption->setEnabled(enabled);
+				line->addWidget(caption, 1);
+				layout->addLayout(line);
+			};
+			option(Approval::Once, live ? "Action.This" : "Action.Next");
+			option(Approval::Ask, live ? "Action.LiveAsk" : "Action.NextAsk");
+			bool reusable = proposal->apply_data.at("binding").value("reusable", true);
+			option(Approval::Always,
+			       reusable ? (live ? "Action.LiveAlways" : "Action.NextAlways") : "Action.NotReusable",
+			       reusable);
+		}
+		auto *reject = new QPushButton(text(inspection ? "Inspect.Skip" : "Proposal.Reject"), frame);
+		auto *approve = new QPushButton(text(inspection ? "Inspect.Allow"
+						     : action   ? "Action.Approve"
+								: "Proposal.Approve"),
+						frame);
+		approve->setEnabled(!session_->initializing_id());
 		connect(reject, &QPushButton::clicked, this, [this, proposal_id] { session_->reject(proposal_id); });
-		connect(approve, &QPushButton::clicked, this, [this, proposal_id] { session_->approve(proposal_id); });
+		connect(approve, &QPushButton::clicked, this, [this, proposal_id, inspection, choices, period] {
+			if (!inspection) {
+				session_->approve(proposal_id,
+						  period ? static_cast<Approval>(period->checkedId()) : Approval::Ask);
+				return;
+			}
+			std::vector<bool> selected;
+			for (auto *c : choices)
+				selected.push_back(c->isChecked());
+			session_->inspect(proposal_id, selected);
+		});
 		buttons->addWidget(reject);
 		buttons->addWidget(approve);
 	}

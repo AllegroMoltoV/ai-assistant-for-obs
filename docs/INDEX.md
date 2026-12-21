@@ -1,11 +1,20 @@
 # 文書索引
 
-context compaction で文脈が失われた場合は、この索引から必要な文書をたどる。
+初めて使うときは入門から始めます。改造する場合、操作の追加手順から実装と試験をたどれます。
 
 | 知りたいこと | 参照先 |
 |---|---|
-| プロジェクトの目的と使い方 | `README.md` |
-| 要件と初回セットアップの指示 | `.prompts/INIT.md` |
+| プロジェクトの目的と使い方 | [README](../README.md) |
+| シーンの切り替えに合わせてミュート、通知、配信画面の切り替えを実行する | [AIアクションの承認、停止、音源の再確認](how-to/actions.md) |
+| 初めての操作で色と表示順を確かめる | [色付きの背景を作る](tutorials/background.md) |
+| 読み取り操作を追加してOBSで試す | [操作の追加と試験](how-to/extend.md) |
+| 設定の取得、変更、継続承認を分ける理由 | [許可の設計](explanation/permissions.md) |
+| OBSの用語、AIアクションの保存、承認期間と停止理由 | [日英の用語集と画面の表示案](reference/terms.md) |
+| 候補を選び、既存シーンへの追加と設定変更をまとめて承認する | [素材とプラグインを選ぶ手順](how-to/select-inputs.md) |
+| 配信前に設定やシーンをまとめて入れ替える | [プロファイルとシーンコレクションの切り替え](how-to/switch-setups.md) |
+| 配信前にシーンを作成し、表示先と切り替え方法を選ぶ | [シーンを準備する手順](how-to/prepare-scenes.md) |
+| OBSの操作、権限、対象の照合と検証方法 | [操作の対応表](reference/operations.md) |
+| 通常DLLでファイルの選択、拒否、承認、再起動を試す | [空のOBSで素材の追加を試す](how-to/test-obs.md) |
 | 調査レポート | `docs/reports/` |
 | 流用元 obs-realtime-translate-summary の構成 | `docs/reports/2026-11-11-reference-repo-survey.md` |
 | OpenAI の Responses API の仕様と料金、OBS の出力・ログ・統計・ID | `docs/reports/2026-11-11-openai-api-and-obs-behavior.md` |
@@ -23,10 +32,3 @@ context compaction で文脈が失われた場合は、この索引から必要�
 | 応答の途中の TLS の再交渉で 10 秒を超える応答が失敗した件の切り分けと対策 | `docs/logs/2026-11-12-tls-renegotiation-timeout.md` |
 | ストリーミングと長い一覧、色ソースの追加と削除の、ポータブル版の OBS での確認 (手順は `tools/obs-e2e/`) | `docs/logs/2026-11-12-streaming-e2e.md` |
 | 日本語の文言の問題点 (OBS の訳との用語のずれ、文章の規約、yomiyasu の lint) | `docs/reports/2026-11-12-japanese-wording-review.md` |
-| 計画の親課題 | `bd show ai-assistant-for-obs-oea` |
-| 実行ログ (生の出力。git 追跡対象外) | `.logs/` |
-| 実行ログ (残す価値があると判断したもの) | `docs/logs/` |
-| 計画と決定事項 (Beads 使用時の正本) | `bd show <親課題>` |
-| 計画 (Beads 非使用時) | `.prompts/PLANS/` |
-| 判断を要する論点 (Beads 非使用時) | `.prompts/DISCUSSIONS/` |
-| タスクの状態、依存関係、ブロッカー | `bd ready` / `bd blocked` / `bd list` |

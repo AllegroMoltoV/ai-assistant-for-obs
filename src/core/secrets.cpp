@@ -71,6 +71,31 @@ bool is_secret_field_name(const std::string &name)
 	return std::any_of(kSecretWords.begin(), kSecretWords.end(), [&](const char *word) { return last == word; });
 }
 
+// OBS ログには空白を含むパスもあるため、終端が曖昧なら行末まで伏せる。
+static std::string mask_local_paths(const std::string &text)
+{
+	std::string out;
+	size_t start = 0;
+	for (size_t i = 0; i < text.size(); ++i) {
+		const bool drive = (i == 0 || !std::isalnum(static_cast<unsigned char>(text[i - 1]))) &&
+				   i + 2 < text.size() && std::isalpha(static_cast<unsigned char>(text[i])) &&
+				   text[i + 1] == ':' && (text[i + 2] == '\\' || text[i + 2] == '/');
+		const bool unc = text.compare(i, 2, "\\\\") == 0;
+		const bool posix = i + 1 < text.size() && text[i + 1] != ' ' && text[i] == '/' &&
+				   (i == 0 || std::isspace(static_cast<unsigned char>(text[i - 1])) ||
+				    text[i - 1] == '=' || text[i - 1] == '\'' || text[i - 1] == '"');
+		if (!drive && !unc && !posix && text.compare(i, 7, "file://") != 0)
+			continue;
+		out.append(text, start, i - start);
+		out += kMaskedValue;
+		start = text.find_first_of("\r\n", i);
+		if (start == std::string::npos)
+			return out;
+		i = start;
+	}
+	return out + text.substr(start);
+}
+
 std::string mask_secrets_in_text(const std::string &text)
 {
 	// 配信の URL のアプリ名より後ろ。例: rtmp://live.twitch.tv/app/live_123 の live_123
@@ -84,7 +109,7 @@ std::string mask_secrets_in_text(const std::string &text)
 	static const std::regex twitch_key(R"(live_[0-9]+_[A-Za-z0-9]+)");
 	static const std::regex youtube_key(R"(\b[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}\b)");
 
-	std::string result = replace_group(text, stream_path, 1);
+	std::string result = replace_group(mask_local_paths(text), stream_path, 1);
 	result = replace_group(result, query_value, 1);
 	result = replace_group(result, bearer, 1);
 	result = replace_group(result, openai_key, 0);
@@ -107,7 +132,11 @@ json mask_secrets_in_json(const json &value)
 		json result = json::object();
 		for (const auto &item : value.items()) {
 			const json &child = item.value();
-			if (is_secret_field_name(item.key()) && child.is_string() && !child.get<std::string>().empty())
+			if ((is_secret_field_name(item.key()) && !child.is_boolean() && !child.is_null() &&
+			     child != "") ||
+			    ((item.key() == "local_file" || item.key() == "file" || item.key() == "path" ||
+			      item.key() == "playlist" || item.key() == "input" || item.key() == "local_file_path") &&
+			     !child.empty()))
 				result[item.key()] = kMaskedValue;
 			else
 				result[item.key()] = mask_secrets_in_json(child);

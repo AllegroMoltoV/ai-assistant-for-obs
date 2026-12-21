@@ -1,7 +1,9 @@
 #include "session.h"
+#include <algorithm>
 
 #include "instructions.h"
 #include "moderation.h"
+#include "secrets.h"
 #include "tool-definitions.h"
 
 namespace aia {
@@ -12,7 +14,7 @@ using nlohmann::json;
 
 std::string error_json(const std::string &message)
 {
-	return json({{"status", "error"}, {"error", message}}).dump();
+	return json({{"status", "error"}, {"error", mask_secrets_in_text(message)}}).dump();
 }
 
 } // namespace
@@ -23,6 +25,7 @@ Session::Session(Transport &transport, ToolHost &host, ModelConfig config)
 	  config_(std::move(config)),
 	  tools_(build_tools_json())
 {
+	setup_identity_ = host_.setup_identity();
 	set_locale(std::string());
 }
 
@@ -37,9 +40,41 @@ void Session::changed()
 		on_changed_();
 }
 
+bool Session::sync_setup()
+{
+	if (state_ == SessionState::SwitchingSetup)
+		return false;
+	auto current = host_.setup_identity();
+	if (current == setup_identity_)
+		return true;
+	setup_identity_ = current;
+	++generation_;
+	if (state_ == SessionState::Waiting || state_ == SessionState::CarryingOver)
+		transport_.cancel();
+	initializing_id_ = observing_id_ = 0;
+	streaming_text_.clear();
+	host_.clear_selections();
+	for (const auto &p : proposals_.all()) {
+		if (p.state != ProposalState::Pending)
+			continue;
+		proposals_.expire(p.id);
+		conversation_.add_tool_result(p.call_id, "expired",
+					      error_json("OBS setup changed. Read again before proposing changes."));
+	}
+	proposals_.discard_restore_data();
+	needs_read_ = true;
+	state_ = SessionState::Idle;
+	const auto &display = conversation_.display();
+	if (display.empty() || display.back().kind != DisplayEntry::Kind::Notice ||
+	    display.back().text != "Setup.Invalidated")
+		conversation_.add_notice("Setup.Invalidated");
+	changed();
+	return false;
+}
+
 void Session::send_user_message(const std::string &text)
 {
-	if (state_ != SessionState::Idle || text.empty() || conversation_.at_length_limit())
+	if (!sync_setup() || state_ != SessionState::Idle || text.empty() || conversation_.at_length_limit())
 		return;
 	conversation_.add_user_message(text);
 	steps_ = 0;
@@ -78,7 +113,7 @@ void Session::start_request()
 					on_streaming_();
 			},
 			[this, generation](long status, const json &body, const std::string &error) {
-				if (generation != generation_)
+				if (generation != generation_ || !sync_setup())
 					return;
 				// 届いた文は応答の全体として履歴に入るため、途中の文は消す
 				streaming_text_.clear();
@@ -100,7 +135,7 @@ void Session::check_then(std::function<void()> next)
 	const int generation = generation_;
 	transport_.send(Endpoint::Moderations, build_moderation_request(texts),
 			[this, generation, unchecked, next](long status, const json &body, const std::string &error) {
-				if (generation != generation_)
+				if (generation != generation_ || !sync_setup())
 					return;
 				const ModerationResult result = parse_moderation(status, body, unchecked.size());
 				if (!result.ok) {
@@ -164,8 +199,26 @@ void Session::handle_response(long http_status, const json &body, const std::str
 		conversation_.add_notice(kNoticeLengthLong);
 	}
 
-	for (const auto &call : parsed.function_calls)
-		run_function_call(call);
+	const bool separate =
+		parsed.function_calls.size() > 1 &&
+		std::any_of(parsed.function_calls.begin(), parsed.function_calls.end(), [](const auto &call) {
+			return call.name == kToolAction || call.name == kToolSetup || call.name == kToolScene ||
+			       call.name == kToolBatch || call.name == kToolInspect;
+		});
+	// A write issued alongside a read cannot have used the read result.
+	const bool refresh = needs_read_;
+	for (const auto &call : parsed.function_calls) {
+		auto *tool = find_function_tool(call.name);
+		if (refresh && tool && tool->kind == ToolKind::Operation)
+			conversation_.add_tool_result(call.call_id, call.name,
+						      error_json("Setup changed. Read current OBS state first."));
+		else if (separate)
+			conversation_.add_tool_result(
+				call.call_id, call.name,
+				error_json("Submit inspection, action, scene, setup or batch alone."));
+		else
+			run_function_call(call);
+	}
 
 	continue_if_ready();
 }
@@ -178,19 +231,83 @@ void Session::run_function_call(const FunctionCall &call)
 		return;
 	}
 	if (tool->kind == ToolKind::Read) {
-		conversation_.add_tool_result(call.call_id, call.name, host_.run_read_tool(call.name, call.arguments));
+		auto result = host_.run_read_tool(call.name, call.arguments);
+		if (needs_read_ && (call.name == kToolGetObsStatus || call.name == kToolListScenesAndSources ||
+				    call.name == kToolListSetups)) {
+			auto data = json::parse(result, nullptr, false);
+			if (data.is_object() && !data.contains("error") && !data.empty())
+				needs_read_ = false;
+		}
+		conversation_.add_tool_result(call.call_id, call.name, result);
 		return;
 	}
 
 	Parsed<Proposal> prepared;
-	if (call.name == kToolChangeSettings) {
-		const auto request = parse_change_settings(call.arguments);
+	if (call.name == kToolAction) {
+		auto action = parse_action(call.arguments);
+		if (!action.ok) {
+			conversation_.add_tool_result(call.call_id, call.name, error_json(action.error));
+			return;
+		}
+		prepared = host_.prepare_action(action.value);
+	} else if (call.name == kToolSetup) {
+		auto args = json::parse(call.arguments, nullptr, false);
+		auto valid = [&](const char *key) {
+			if (!args.contains(key) || !args[key].is_string())
+				return false;
+			const auto &s = args[key].get_ref<const std::string &>();
+			return s.find_first_not_of(" \r\n\t") != std::string::npos &&
+			       s.find_first_of("\0\r\n", 0, 3) == std::string::npos;
+		};
+		if (!args.is_object() || args.size() != 3 || !valid("action") || !valid("name") || !valid("reason") ||
+		    (args["action"] != "duplicate_profile" && args["action"] != "switch_profile" &&
+		     args["action"] != "switch_collection")) {
+			conversation_.add_tool_result(call.call_id, call.name,
+						      error_json("Invalid setup operation or name."));
+			return;
+		}
+		prepared = host_.prepare_setup(args["action"], args["name"], args["reason"]);
+	} else if (call.name == kToolChangeSettings) {
+		auto request = parse_change_settings(call.arguments);
 		if (!request.ok) {
 			conversation_.add_tool_result(call.call_id, call.name, error_json(request.error));
 			return;
 		}
+		if (request.value.restore_proposal_id) {
+			const Proposal *original = proposals_.find(request.value.restore_proposal_id);
+			if (!original || original->state != ProposalState::Applied ||
+			    (original->tool != kToolChangeSettings && original->tool != kToolBatch) ||
+			    !original->apply_data.contains("changes") || original->apply_data.at("changes").empty()) {
+				conversation_.add_tool_result(
+					call.call_id, call.name,
+					error_json("no applied change with this ID in this conversation"));
+				return;
+			}
+			request.value.restore_entries = original->apply_data.at("changes");
+		}
 		prepared = host_.prepare_change(request.value);
 		prepared.value.reason = request.value.reason;
+	} else if (call.name == kToolScene) {
+		auto request = parse_scene_request(call.arguments);
+		if (!request.ok) {
+			conversation_.add_tool_result(call.call_id, call.name, error_json(request.error));
+			return;
+		}
+		prepared = host_.prepare_scene(request.value);
+	} else if (call.name == kToolInspect) {
+		prepared = host_.prepare_inspection(nlohmann::json::parse(call.arguments, nullptr, false));
+		if (prepared.ok && prepared.value.items.empty()) {
+			conversation_.add_tool_result(call.call_id, call.name,
+						      mask_secrets_in_json(prepared.value.apply_data).dump());
+			return;
+		}
+	} else if (call.name == kToolBatch) {
+		const auto request = parse_batch(call.arguments);
+		if (!request.ok) {
+			conversation_.add_tool_result(call.call_id, call.name, error_json(request.error));
+			return;
+		}
+		prepared = host_.prepare_batch(request.value);
 	} else if (call.name == kToolAddItem) {
 		const auto request = parse_add_item(call.arguments);
 		if (!request.ok) {
@@ -199,7 +316,7 @@ void Session::run_function_call(const FunctionCall &call)
 		}
 		prepared = host_.prepare_add(request.value);
 		prepared.value.reason = request.value.reason;
-	} else {
+	} else if (call.name == kToolRemoveItem) {
 		const auto request = parse_remove_item(call.arguments);
 		if (!request.ok) {
 			conversation_.add_tool_result(call.call_id, call.name, error_json(request.error));
@@ -207,6 +324,9 @@ void Session::run_function_call(const FunctionCall &call)
 		}
 		prepared = host_.prepare_remove(request.value);
 		prepared.value.reason = request.value.reason;
+	} else {
+		conversation_.add_tool_result(call.call_id, call.name, error_json("unsupported operation"));
+		return;
 	}
 	if (!prepared.ok) {
 		conversation_.add_tool_result(call.call_id, call.name, error_json(prepared.error));
@@ -245,13 +365,76 @@ void Session::resolve_proposal(int proposal_id)
 	continue_if_ready();
 }
 
-void Session::approve(int proposal_id)
+void Session::inspect(int id, const std::vector<bool> &choices)
+{
+	const auto *p = proposals_.find(id);
+	if (!sync_setup() || state_ != SessionState::AwaitingApproval || !p || p->tool != kToolInspect ||
+	    p->state != ProposalState::Pending || choices.size() != p->items.size())
+		return;
+	if (std::none_of(choices.begin(), choices.end(), [](bool enabled) { return enabled; })) {
+		reject(id);
+		return;
+	}
+	nlohmann::json result;
+	if (!host_.inspect(*p, choices, result)) {
+		proposals_.mark_failed(id, "Inspection target changed.");
+		resolve_proposal(id);
+		return;
+	}
+	proposals_.mark_applied(id, choices);
+	conversation_.add_tool_result(p->call_id, p->tool, mask_secrets_in_json(result).dump());
+	continue_if_ready();
+}
+
+void Session::approve(int proposal_id, Approval approval)
 {
 	const Proposal *proposal = proposals_.find(proposal_id);
-	if (state_ != SessionState::AwaitingApproval || !proposal || proposal->state != ProposalState::Pending)
+	if (!sync_setup() || state_ != SessionState::AwaitingApproval || !proposal ||
+	    proposal->state != ProposalState::Pending)
 		return;
+	if (proposal->tool == kToolInspect)
+		return;
+	if (initializing_id_ && initializing_id_ != proposal_id)
+		return;
+	if (proposal->tool == kToolSetup) {
+		// OBS frontend events and modal dialogs can re-enter the dock during dispatch.
+		state_ = SessionState::SwitchingSetup;
+		++generation_;
+		host_.clear_selections();
+		proposals_.discard_restore_data();
+		needs_read_ = true;
+		changed();
+		std::string error;
+		const bool applied = host_.apply(*proposal, error);
+		setup_identity_ = host_.setup_identity();
+		if (applied)
+			proposals_.mark_applied(proposal_id);
+		else
+			proposals_.mark_failed(proposal_id, error);
+		state_ = SessionState::Idle;
+		resolve_proposal(proposal_id);
+		return;
+	}
+	if (host_.awaiting_initialization(*proposal)) {
+		if (!initializing_id_) {
+			initializing_id_ = proposal_id;
+			changed();
+		}
+		return;
+	}
+	initializing_id_ = 0;
 	std::string error;
-	if (host_.apply(*proposal, error)) {
+	// OBS can emit synchronous frontend callbacks while applying a scene switch.
+	const bool scene = proposal->tool == kToolScene;
+	if (scene)
+		state_ = SessionState::ObservingScene;
+	if (proposal->tool == kToolAction ? host_.arm_action(*proposal, approval, error)
+					  : host_.apply(*proposal, error)) {
+		if (scene) {
+			observing_id_ = proposal_id;
+			changed();
+			return;
+		}
 		proposals_.mark_applied(proposal_id);
 	} else {
 		proposals_.mark_failed(proposal_id, error);
@@ -260,18 +443,46 @@ void Session::approve(int proposal_id)
 	resolve_proposal(proposal_id);
 }
 
+void Session::resume_approval()
+{
+	if (!sync_setup())
+		return;
+	if (initializing_id_) {
+		approve(initializing_id_);
+		return;
+	}
+	if (state_ != SessionState::ObservingScene)
+		return;
+	auto *p = proposals_.find(observing_id_);
+	std::string error;
+	if (!p || !host_.scene_finished(*p, error))
+		return;
+	const int id = observing_id_;
+	observing_id_ = 0;
+	if (error.empty())
+		proposals_.mark_applied(id);
+	else {
+		proposals_.mark_failed(id, error);
+		conversation_.add_notice(kNoticeApplyFailed, error);
+	}
+	resolve_proposal(id);
+}
+
 void Session::reject(int proposal_id)
 {
 	const Proposal *proposal = proposals_.find(proposal_id);
-	if (state_ != SessionState::AwaitingApproval || !proposal || proposal->state != ProposalState::Pending)
+	if (!sync_setup() || state_ != SessionState::AwaitingApproval || !proposal ||
+	    proposal->state != ProposalState::Pending)
 		return;
+	if (initializing_id_ == proposal_id)
+		initializing_id_ = 0;
 	proposals_.mark_rejected(proposal_id);
 	resolve_proposal(proposal_id);
 }
 
 void Session::carry_over()
 {
-	if (state_ != SessionState::Idle || !conversation_.can_carry_over())
+	if (!sync_setup() || state_ != SessionState::Idle || !conversation_.can_carry_over())
 		return;
 	state_ = SessionState::CarryingOver;
 	changed();
@@ -280,7 +491,7 @@ void Session::carry_over()
 		const json request = conversation_.build_summary_request(config_, instructions_, tools_);
 		transport_.send(Endpoint::Responses, request,
 				[this, generation](long status, const json &body, const std::string &error) {
-					if (generation != generation_)
+					if (generation != generation_ || !sync_setup())
 						return;
 					handle_summary(status, body, error);
 				});
@@ -300,6 +511,7 @@ void Session::handle_summary(long http_status, const json &body, const std::stri
 		return;
 	}
 	// 新しい会話は新しいセッションのため、実行の記録も消す
+	host_.clear_selections();
 	conversation_.start_with_summary(parsed.text);
 	proposals_.clear();
 	steps_ = 0;
@@ -323,9 +535,14 @@ void Session::cancel()
 
 void Session::clear()
 {
+	if (state_ == SessionState::SwitchingSetup)
+		return;
+	observing_id_ = 0;
+	initializing_id_ = 0;
 	++generation_;
 	if (state_ == SessionState::Waiting || state_ == SessionState::CarryingOver)
 		transport_.cancel();
+	host_.clear_selections();
 	conversation_.clear();
 	streaming_text_.clear();
 	proposals_.clear();

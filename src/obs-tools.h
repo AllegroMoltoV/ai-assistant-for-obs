@@ -2,8 +2,10 @@
 
 #include "core/change-request.h"
 #include "core/proposals.h"
+#include "obs-selection.h"
 
 #include <string>
+#include <functional>
 
 namespace aia {
 
@@ -16,8 +18,13 @@ void stop_cpu_usage_monitor();
 
 // 取得の道具。結果は JSON の文字列 (read_obs_log だけはログの本文)
 std::string read_obs_status();
-std::string read_scenes_and_sources();
-std::string read_source_details(const std::string &source_name);
+nlohmann::json scene_controls();
+nlohmann::json obs_setups();
+std::string read_obs_setups();
+std::string read_scenes_and_sources(size_t offset = 0);
+std::string read_source_types(size_t offset);
+using InspectAllowed = std::function<bool(const std::string &)>;
+std::string read_source_details(const std::string &source_name, const InspectAllowed &allowed = {});
 // 現在のログファイルの、繰り返しの行をまとめた後の末尾 300 行
 std::string read_obs_log();
 
@@ -31,11 +38,22 @@ bool settings_dialog_open();
 // 対象が見つからない、稼働中で変えられない、手順の案内に回す項目を含む、のいずれかなら ok を偽にし、
 // error にモデルへ返す説明を入れる
 Parsed<Proposal> prepare_change_proposal(const ChangeRequest &request);
-Parsed<Proposal> prepare_add_proposal(const AddRequest &request);
+Parsed<Proposal> prepare_add_proposal(const AddRequest &request, const Selection *selection = nullptr,
+				      bool pending_audio = false, const std::string &future_parent_type = {});
 // 削除の提案を組み立てる。AI が追加した目印の無いものは ok を偽にして拒む
 Parsed<Proposal> prepare_remove_proposal(const RemoveRequest &request);
 
+// 承認後のブラウザ起動中だけ真。APIが利用できない場合は適用処理で拒否する。
+bool start_browser_if_needed(const Proposal &proposal);
+
 // 承認された提案を適用する。失敗したら error に理由を入れて偽を返す。途中まで適用した分は元に戻す
-bool apply_proposal(const Proposal &proposal, std::string &error);
+struct CreatedItem {
+	std::string uuid;
+	std::string parent;
+	int64_t item_id = 0;
+};
+bool apply_proposal(const Proposal &proposal, std::string &error, const Selection *selection = nullptr,
+		    CreatedItem *created = nullptr);
+bool revert_change(const nlohmann::json &entry);
 
 } // namespace aia
