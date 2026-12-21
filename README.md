@@ -8,7 +8,7 @@
 
 ## English
 
-> This README describes the upcoming v1.1.0 build. AI Actions, batch proposals and profile switching are not included in the v1.0.5 release ZIP. The installation steps below cover released builds.
+> [Download v1.1.0 for Windows x64](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/tag/v1.1.0). This release adds AI Actions, batch proposals for sources and filters, and profile switching.
 
 Also listed on [Plugin Soko-kun](https://soko-kun.a11v.dev/plugins/allegromoltov/ai-assistant-for-obs?lang=en).
 
@@ -82,12 +82,12 @@ OpenAI API usage is billed to your OpenAI account. The author of the plugin rece
 
 | OS | Distribution | Verified |
 | --- | --- | --- |
-| Windows x64 | Release ZIP or local build | Release tested on OBS Studio 33.0.1. Development build tested on 33.0.3 |
+| Windows x64 | Release ZIP or local build | Tested the v1.1.0 ZIP with portable OBS Studio 33.0.3, including an upgrade from v1.0.5 and a rollback to v1.0.5 |
 | macOS, Linux | Not distributed | Only the GitHub Actions builds are checked. The plugin cannot be used on macOS and Linux because saving the API key is supported only on Windows |
 
 ### Installation
 
-1. Download the latest Windows x64 ZIP from [Releases](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases).
+1. Download `ai-assistant-for-obs-1.1.0-windows-x64.zip` from the [v1.1.0 release](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/tag/v1.1.0).
 2. Quit OBS Studio and extract the ZIP.
 3. Type `%PROGRAMDATA%` in the File Explorer address bar, then open `obs-studio` and `plugins`. Create the folders if they do not exist.
 4. Copy the `ai-assistant-for-obs` folder from the ZIP into that `plugins` folder. If Windows asks for administrator permission, allow it.
@@ -105,7 +105,7 @@ See the [documentation index](docs/INDEX.md) for the first exercise, permission 
 
 ## 日本語
 
-> このREADMEでは公開準備中のv1.1.0の機能を説明します。公開版v1.0.5のZIPにAIアクション、一括提案、プロファイル切り替えは含まれません。インストール手順は公開版向けです。
+> [Windows x64版のv1.1.0をダウンロード](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/tag/v1.1.0)。AIアクション、ソースやフィルタの一括提案、プロファイルの切り替えに対応しました。
 
 [配信プラグイン倉庫くん](https://soko-kun.a11v.dev/plugins/allegromoltov/ai-assistant-for-obs) にも掲載しています。
 
@@ -200,12 +200,12 @@ OpenAI API の利用料金は、利用者の OpenAI アカウントに請求さ�
 
 | OS | 配布の方法 | 確認の範囲 |
 | --- | --- | --- |
-| Windows x64 | 公開版のZIP、開発版のローカルビルド | 公開版をOBS Studio 33.0.1、開発版を33.0.3で検証 |
+| Windows x64 | 公開版のZIP、ローカルビルド | ポータブル版のOBS Studio 33.0.3でv1.1.0のZIPを検証。v1.0.5からの更新とv1.0.5への復旧も確認 |
 | macOS、Linux | 配布しない | GitHub Actions でビルドが通ることだけを確かめます。API キーの保存が Windows だけに対応しているため、macOS と Linux の OBS ではこのプラグインを使えません |
 
 ### インストール
 
-1. [Releases](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases) から、最新の Windows x64 の ZIP をダウンロードしてください。
+1. [v1.1.0の公開ページ](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/tag/v1.1.0)から`ai-assistant-for-obs-1.1.0-windows-x64.zip`をダウンロードしてください。
 2. OBS Studio を終了し、ZIP を展開してください。
 3. エクスプローラーのアドレス欄に `%PROGRAMDATA%` と入力して開き、`obs-studio`、`plugins` の順にフォルダーを開いてください。フォルダーが無い場合は、同じ名前で作ってください。
 4. ZIP の中の `ai-assistant-for-obs` フォルダーを、その `plugins` フォルダーへコピーしてください。Windows から管理者の許可を求められた場合は、許可して続けてください。
@@ -214,6 +214,7 @@ OpenAI API の利用料金は、利用者の OpenAI アカウントに請求さ�
 C:\ProgramData\obs-studio\plugins\
 └─ ai-assistant-for-obs\
    ├─ ai-assistant-for-obs.dll
+   ├─ ai-assistant-for-obs.pdb
    └─ data\
       ├─ licenses\
       └─ locale\
@@ -274,7 +275,7 @@ Anthropic Claude Code is used for almost the entire development process, includi
 
 ## 更新情報
 
-### 開発版
+### [v1.1.0](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/tag/v1.1.0)
 
 - OBSに登録された種類から候補を選び、設定の取得と変更を別々に確認できます。複数のソース、フィルタ、配置をまとめて提案できます。
 - 出力停止中にシーン、トランジション、プロファイル、シーンコレクションを操作できます。
