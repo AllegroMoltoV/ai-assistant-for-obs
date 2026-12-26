@@ -85,6 +85,10 @@ OpenAI API usage is billed to your OpenAI account. The author of the plugin rece
 | Windows x64 | Release ZIP or local build | Tested the v1.1.0 ZIP with portable OBS Studio 33.0.3, including an upgrade from v1.0.5 and a rollback to v1.0.5 |
 | macOS, Linux | Not distributed | Only the GitHub Actions builds are checked. The plugin cannot be used on macOS and Linux because saving the API key is supported only on Windows |
 
+### Verify the download
+
+Before extracting the download, calculate its SHA-256 hash. In PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath "path to the file"` with the actual file path. Use the file only if the hash matches the value after `sha256:` for the same filename and version on GitHub Releases.
+
 ### Installation
 
 1. Open the [latest release](https://github.com/AllegroMoltoV/ai-assistant-for-obs/releases/latest). Under Assets, download the file ending in `-windows-x64.zip`.
@@ -202,6 +206,10 @@ OpenAI API の利用料金は、利用者の OpenAI アカウントに請求さ�
 | --- | --- | --- |
 | Windows x64 | 公開版のZIP、ローカルビルド | ポータブル版のOBS Studio 33.0.3でv1.1.0のZIPを検証。v1.0.5からの更新とv1.0.5への復旧も確認 |
 | macOS、Linux | 配布しない | GitHub Actions でビルドが通ることだけを確かめます。API キーの保存が Windows だけに対応しているため、macOS と Linux の OBS ではこのプラグインを使えません |
+
+### 配布ファイルの確認
+
+展開前に、ダウンロードしたファイルのSHA-256を計算します。WindowsのPowerShellでは、`Get-FileHash -Algorithm SHA256 -LiteralPath "ファイルのパス"`の引数に実際のパスを指定します。GitHub Releasesで同じバージョン、同じファイル名の`sha256:`に続く値と照合し、一致したファイルだけを使ってください。
 
 ### インストール
 
